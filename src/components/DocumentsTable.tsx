@@ -1,0 +1,103 @@
+import { useState } from 'react'
+import type { DocumentItem } from '../api/types'
+import { compressionPercent, formatBytes, formatDate } from '../format'
+
+interface Props {
+  items: DocumentItem[]
+  busyId?: string | null
+  onDownload: (doc: DocumentItem) => void
+  onDelete: (doc: DocumentItem) => void
+}
+
+export function DocumentsTable({ items, busyId, onDownload, onDelete }: Props) {
+  const [confirming, setConfirming] = useState<string | null>(null)
+
+  if (items.length === 0) {
+    return (
+      <p className="empty">Nenhum documento ainda. Envie o primeiro arquivo acima.</p>
+    )
+  }
+
+  return (
+    <div className="table-wrap">
+      <table>
+        <caption className="sr-only">Seus documentos</caption>
+        <thead>
+          <tr>
+            <th scope="col">Nome</th>
+            <th scope="col" className="num">
+              Tamanho
+            </th>
+            <th scope="col" className="num">
+              Armazenado
+            </th>
+            <th scope="col" className="num">
+              Compressão
+            </th>
+            <th scope="col">Data</th>
+            <th scope="col">
+              <span className="sr-only">Ações</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((d) => (
+            <tr key={d.id}>
+              <th scope="row" className="name-cell">
+                <span title={d.name}>{d.name}</span>
+              </th>
+              <td className="num">{formatBytes(d.size)}</td>
+              <td className="num">{formatBytes(d.stored_size)}</td>
+              <td className="num">{compressionPercent(d.size, d.stored_size)}</td>
+              <td>{formatDate(d.created_at)}</td>
+              <td className="actions">
+                {confirming === d.id ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={busyId === d.id}
+                      onClick={() => {
+                        setConfirming(null)
+                        onDelete(d)
+                      }}
+                    >
+                      Confirmar exclusão
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => setConfirming(null)}
+                    >
+                      Cancelar
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busyId === d.id}
+                      aria-label={`Baixar ${d.name}`}
+                      onClick={() => onDownload(d)}
+                    >
+                      Baixar
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      aria-label={`Excluir ${d.name}`}
+                      onClick={() => setConfirming(d.id)}
+                    >
+                      Excluir
+                    </button>
+                  </>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}

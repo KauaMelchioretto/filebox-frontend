@@ -1,0 +1,51 @@
+import { NavLink, Outlet, useNavigate } from 'react-router'
+import { useAuth } from '../auth/AuthContext'
+
+export function Layout() {
+  const { token, me, logout } = useAuth()
+  const navigate = useNavigate()
+
+  async function handleLogout() {
+    await logout()
+    navigate('/login', { replace: true })
+  }
+
+  return (
+    <>
+      <a className="skip-link" href="#conteudo">
+        Ir para o conteúdo
+      </a>
+      <header className="app-header">
+        <div className="container header-inner">
+          <NavLink to="/" className="brand">
+            <span className="brand-mark" aria-hidden="true" />
+            Filebox
+          </NavLink>
+          {token ? (
+            <>
+              <nav aria-label="Principal" className="nav">
+                <NavLink to="/documents">Documentos</NavLink>
+                <NavLink to="/account">Conta</NavLink>
+                {me?.role === 'admin' && <NavLink to="/admin">Administração</NavLink>}
+              </nav>
+              <div className="header-user">
+                {me && <span className="muted">{me.nickname}</span>}
+                <button type="button" className="btn btn-ghost" onClick={handleLogout}>
+                  Sair
+                </button>
+              </div>
+            </>
+          ) : (
+            <nav aria-label="Principal" className="nav">
+              <NavLink to="/login">Entrar</NavLink>
+              <NavLink to="/register">Criar conta</NavLink>
+            </nav>
+          )}
+        </div>
+      </header>
+      <main id="conteudo" className="container main">
+        <Outlet />
+      </main>
+    </>
+  )
+}

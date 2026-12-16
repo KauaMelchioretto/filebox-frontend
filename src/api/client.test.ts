@@ -1,0 +1,110 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { request, setUnauthorizedHandler, tokenStore } from './client'
+import { ApiError, errorMessage } from './errors'
+
+function problem(status: number, body: object, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/problem+json', ...headers },
+  })
+}
+
+describe('api client', () => {
+  const fetchMock = vi.fn<typeof fetch>()
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => {
+    fetchMock.mockReset()
+    vi.unstubAllGlobals()
+    setUnauthorizedHandler(null)
+  })
+
+  it('envia o token Bearer e usa a base da API', async () => {
+    tokenStore.set('abc123')
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ ok: 1 }), { status: 200 }))
+    await request('/v1/me')
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(String(url)).toMatch(/\/v1\/me$/)
+    expect((init!.headers as Record<string, string>).Authorization).toBe('Bearer abc123')
+  })
+
+  it('não envia Authorization quando auth=false', async () => {
+    tokenStore.set('abc123')
+    fetchMock.mockResolvedValue(new Response('{}', { status: 200 }))
+    await request('/v1/auth/login', { method: 'POST', body: { a: 1 }, auth: false })
+    const init = fetchMock.mock.calls[0]![1]!
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined()
+    expect(init.body).toBe('{"a":1}')
+  })
+
+  it('interpreta problem+json em ApiError e mapeia a mensagem em pt-BR', async () => {
+    fetchMock.mockResolvedValue(
+      problem(409, {
+        type: 'about:blank',
+        title: 'Conflict',
+        status: 409,
+        code: 'nickname_taken',
+      }),
+    )
+    const err = await request('/v1/auth/register', {
+      method: 'POST',
+      body: {},
+      auth: false,
+    }).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect((err as ApiError).code).toBe('nickname_taken')
+    expect(errorMessage(err)).toBe('Este apelido já está em uso.')
+  })
+
+  it('usa o detail para códigos desconhecidos e inclui Retry-After', async () => {
+    fetchMock.mockResolvedValue(
+      problem(
+        429,
+        { title: 'x', status: 429, code: 'too_many_attempts', detail: 'd' },
+        { 'Retry-After': '30' },
+      ),
+    )
+    const err = await request('/v1/auth/login', { auth: false }).catch((e: unknown) => e)
+    expect(errorMessage(err)).toContain('30s')
+    expect(
+      errorMessage(
+        new ApiError({ status: 400, code: 'novo_codigo', detail: 'Detalhe X' }),
+      ),
+    ).toBe('Detalhe X')
+  })
+
+  it('401 autenticado limpa o token e aciona o handler', async () => {
+    tokenStore.set('expirado')
+    const handler = vi.fn()
+    setUnauthorizedHandler(handler)
+    fetchMock.mockResolvedValue(
+      problem(401, { title: 'Unauthorized', status: 401, code: 'unauthorized' }),
+    )
+    await expect(request('/v1/me')).rejects.toBeInstanceOf(ApiError)
+    expect(tokenStore.get()).toBeNull()
+    expect(handler).toHaveBeenCalledOnce()
+  })
+
+  it('401 de login (auth=false) não dispara o handler', async () => {
+    const handler = vi.fn()
+    setUnauthorizedHandler(handler)
+    fetchMock.mockResolvedValue(
+      problem(401, { title: 'x', status: 401, code: 'invalid_credentials' }),
+    )
+    await expect(
+      request('/v1/auth/login', { method: 'POST', body: {}, auth: false }),
+    ).rejects.toMatchObject({
+      code: 'invalid_credentials',
+    })
+    expect(handler).not.toHaveBeenCalled()
+  })
+
+  it('retorna undefined em 204', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+    await expect(
+      request<void>('/v1/auth/logout', { method: 'POST' }),
+    ).resolves.toBeUndefined()
+  })
+})
