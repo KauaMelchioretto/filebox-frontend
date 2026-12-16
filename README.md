@@ -26,26 +26,43 @@ npm install
 cp .env.example .env   # Windows: copy .env.example .env
 ```
 
-| Variável            | Descrição                                      | Padrão                  |
-| ------------------- | ---------------------------------------------- | ----------------------- |
-| `VITE_API_BASE_URL` | URL base da API do Filebox, sem barra final.   | `http://localhost:8080` |
+| Variável            | Descrição                                    | Padrão                  |
+| ------------------- | -------------------------------------------- | ----------------------- |
+| `VITE_API_BASE_URL` | URL base da API do Filebox, sem barra final. | `http://localhost:8080` |
 
 ## Scripts
 
-| Comando             | O que faz                                  |
-| ------------------- | ------------------------------------------ |
-| `npm run dev`       | Servidor de desenvolvimento (Vite).        |
-| `npm run build`     | Verifica tipos e gera `dist/`.             |
-| `npm run preview`   | Serve o build localmente.                  |
-| `npm run lint`      | ESLint (flat config).                      |
-| `npm run typecheck` | `tsc --noEmit`.                            |
+| Comando             | O que faz                                            |
+| ------------------- | ---------------------------------------------------- |
+| `npm run dev`       | Servidor de desenvolvimento (Vite).                  |
+| `npm run build`     | Verifica tipos e gera `dist/`.                       |
+| `npm run preview`   | Serve o build localmente.                            |
+| `npm run lint`      | ESLint (flat config).                                |
+| `npm run typecheck` | `tsc --noEmit`.                                      |
 | `npm test`          | Vitest em modo watch (`-- --run` para uma execução). |
-| `npm run format`    | Prettier.                                  |
+| `npm run format`    | Prettier.                                            |
 
 ## CORS
 
 O navegador chama a API diretamente, então o backend precisa liberar a origem do cliente. Em
 desenvolvimento, inclua `http://localhost:5173` em `FILEBOX_CORS_ORIGINS` no backend.
+
+## Testes manuais
+
+O roteiro passo a passo contra a API em produção (`https://tvbox-casa.tail797678.ts.net`) está em
+[`docs/ROTEIRO-DE-TESTES.md`](docs/ROTEIRO-DE-TESTES.md).
+
+## CI/CD (GitHub Actions)
+
+| Workflow                                     | Quando                       | O que faz                                                               |
+| -------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------- |
+| [`ci.yml`](.github/workflows/ci.yml)         | push na `main`, PR           | Prettier, ESLint, `tsc`, Vitest e build; publica o `dist` como artefato |
+| [`deploy.yml`](.github/workflows/deploy.yml) | push na `main`, tag `vX.Y.Z` | Produção na Vercel (opcional) e GitHub Release com `dist.zip` nas tags  |
+
+Para ligar o deploy na Vercel: crie o projeto na Vercel, depois cadastre os secrets
+`VERCEL_TOKEN`, `VERCEL_ORG_ID` e `VERCEL_PROJECT_ID` (de `.vercel/project.json` após
+`npx vercel link`) e a variável de repositório `VERCEL_DEPLOY=true`. `VITE_API_BASE_URL` pode ser
+sobrescrita pela variável de repositório de mesmo nome (padrão: a URL do tvbox).
 
 ## Deploy na Vercel
 
