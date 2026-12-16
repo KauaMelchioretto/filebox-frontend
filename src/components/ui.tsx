@@ -3,13 +3,30 @@ import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react
 export function Alert({
   kind = 'error',
   children,
+  onClose,
 }: {
   kind?: 'error' | 'warning' | 'success' | 'info'
   children: ReactNode
+  /** Quando informado, mostra um botão para fechar o aviso. */
+  onClose?: () => void
 }) {
   return (
-    <div className={`alert alert-${kind}`} role={kind === 'error' ? 'alert' : 'status'}>
-      {children}
+    <div
+      className={`alert alert-${kind}${onClose ? ' alert-dismissible' : ''}`}
+      role={kind === 'error' ? 'alert' : 'status'}
+    >
+      <div className="alert-body">{children}</div>
+      {onClose && (
+        <button
+          type="button"
+          className="alert-close"
+          aria-label="Fechar aviso"
+          title="Fechar"
+          onClick={onClose}
+        >
+          <span aria-hidden="true">×</span>
+        </button>
+      )}
     </div>
   )
 }
