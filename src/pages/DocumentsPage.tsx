@@ -140,8 +140,12 @@ export function DocumentsPage() {
         )}
       </section>
 
-      {error && <Alert>{error}</Alert>}
-      {notice && <Alert kind="success">{notice}</Alert>}
+      {error && <Alert onClose={() => setError(null)}>{error}</Alert>}
+      {notice && (
+        <Alert kind="success" onClose={() => setNotice(null)}>
+          {notice}
+        </Alert>
+      )}
 
       <section className="card">
         {items === null ? (
