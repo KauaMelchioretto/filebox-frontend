@@ -20,7 +20,7 @@ export function DocumentsTable({ items, busyId, onDownload, onDelete }: Props) {
 
   return (
     <div className="table-wrap">
-      <table>
+      <table className="doc-table">
         <caption className="sr-only">Seus documentos</caption>
         <thead>
           <tr>
@@ -46,10 +46,16 @@ export function DocumentsTable({ items, busyId, onDownload, onDelete }: Props) {
               <th scope="row" className="name-cell">
                 <span title={d.name}>{d.name}</span>
               </th>
-              <td className="num">{formatBytes(d.size)}</td>
-              <td className="num">{formatBytes(d.stored_size)}</td>
-              <td className="num">{compressionPercent(d.size, d.stored_size)}</td>
-              <td>{formatDate(d.created_at)}</td>
+              <td className="num" data-label="Tamanho">
+                {formatBytes(d.size)}
+              </td>
+              <td className="num" data-label="Armazenado">
+                {formatBytes(d.stored_size)}
+              </td>
+              <td className="num" data-label="Compressão">
+                {compressionPercent(d.size, d.stored_size)}
+              </td>
+              <td data-label="Data">{formatDate(d.created_at)}</td>
               <td className="actions">
                 {confirming === d.id ? (
                   <>

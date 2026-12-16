@@ -459,6 +459,73 @@ tbody th {
   }
 }
 
+/* Abaixo da largura que a tabela precisa (~930px), a lista de documentos vira cartões:
+   nada fica escondido por rolagem horizontal (celular e tablet). */
+@media (max-width: 900px) {
+  .doc-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .doc-table,
+  .doc-table tbody {
+    display: block;
+  }
+  .doc-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 0.35rem 1rem;
+    padding: 0.85rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .doc-table tbody tr:first-child {
+    padding-top: 0;
+  }
+  .doc-table tbody tr:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  .doc-table th,
+  .doc-table td {
+    display: block;
+    padding: 0;
+    border: 0;
+    text-align: left;
+  }
+  .doc-table .name-cell {
+    grid-column: 1 / -1;
+    font-weight: 600;
+  }
+  .doc-table .name-cell span {
+    max-width: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .doc-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+  .doc-table .actions {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.4rem;
+    white-space: normal;
+  }
+  .doc-table .actions .btn {
+    flex: 1;
+  }
+  .doc-table .actions .btn + .btn {
+    margin-left: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     scroll-behavior: auto !important;
