@@ -57,7 +57,7 @@ function ChangePassword() {
           value={next}
           onChange={(e) => setNext(e.target.value)}
           error={fieldError}
-          hint="Mínimo de 8 caracteres."
+          hint="Mínimo de 8 caracteres"
         />
         <button type="submit" className="btn btn-primary" disabled={busy || !current}>
           {busy ? 'Salvando…' : 'Alterar senha'}

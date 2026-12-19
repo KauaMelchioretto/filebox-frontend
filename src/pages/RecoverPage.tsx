@@ -82,7 +82,7 @@ export function RecoverPage() {
           value={key}
           onChange={(e) => setKey(e.target.value)}
           error={errors.key}
-          hint="Aceita maiúsculas ou minúsculas, com ou sem hífens."
+          hint="Aceita maiúsculas ou minúsculas, com ou sem hífens"
         />
         <Field
           label="Nova senha"
@@ -91,7 +91,7 @@ export function RecoverPage() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           error={errors.password}
-          hint="Mínimo de 8 caracteres."
+          hint="Mínimo de 8 caracteres"
         />
         <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
           {busy ? 'Redefinindo…' : 'Redefinir senha'}

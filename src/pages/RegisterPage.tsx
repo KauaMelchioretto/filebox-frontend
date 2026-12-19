@@ -81,7 +81,7 @@ export function RegisterPage() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           error={errors.password}
-          hint="Mínimo de 8 caracteres."
+          hint="Mínimo de 8 caracteres"
         />
         <Field
           label="Código de convite"

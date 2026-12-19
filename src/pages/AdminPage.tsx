@@ -114,21 +114,25 @@ function Invites() {
                   <tr key={i.id}>
                     <td>{formatDate(i.created_at)}</td>
                     <td>{formatDate(i.expires_at)}</td>
-                    <td>{inviteStatus(i)}</td>
+                    <td>
+                      <span className={`status${active ? ' status-active' : ''}`}>
+                        {inviteStatus(i)}
+                      </span>
+                    </td>
                     <td className="actions">
                       {active &&
                         (confirming === i.id ? (
                           <>
                             <button
                               type="button"
-                              className="btn btn-danger"
+                              className="btn btn-danger btn-sm"
                               onClick={() => onRevoke(i.id)}
                             >
                               Confirmar revogação
                             </button>
                             <button
                               type="button"
-                              className="btn btn-ghost"
+                              className="btn btn-ghost btn-sm"
                               onClick={() => setConfirming(null)}
                             >
                               Cancelar
@@ -137,7 +141,7 @@ function Invites() {
                         ) : (
                           <button
                             type="button"
-                            className="btn btn-ghost"
+                            className="btn btn-ghost btn-sm"
                             onClick={() => setConfirming(i.id)}
                           >
                             Revogar
@@ -205,7 +209,7 @@ function UserRow({
             aria-label={`Máximo de documentos de ${user.nickname}`}
             onChange={(e) => setValue(e.target.value)}
           />
-          <button type="submit" className="btn" disabled={busy}>
+          <button type="submit" className="btn btn-sm" disabled={busy}>
             Salvar
           </button>
         </form>
@@ -229,7 +233,7 @@ function Users() {
   return (
     <section className="card">
       <h2>Usuários</h2>
-      <p className="muted">Deixe o limite vazio para usar a cota padrão.</p>
+      <p className="muted">Deixe o limite vazio para usar a cota padrão</p>
       {error && <Alert>{error}</Alert>}
       {items === null ? (
         error ? null : (
