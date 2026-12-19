@@ -835,3 +835,52 @@ tbody td {
     transition: none !important;
   }
 }
+
+/* Conversões */
+.conversion-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.conversion-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.conversion-item:first-child {
+  border-top: 0;
+}
+.conversion-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.conversion-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conversion-status {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.conversion-status.is-running::before,
+.conversion-status.is-queued::before {
+  background: var(--warning);
+}
+.conversion-status.is-succeeded {
+  color: var(--success);
+}
+.conversion-status.is-succeeded::before {
+  background: var(--success);
+}
+.conversion-status.is-failed {
+  color: var(--danger);
+}
+.conversion-status.is-failed::before {
+  background: var(--danger);
+}

@@ -1,12 +1,32 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { api, downloadDocument } from '../api/endpoints'
-import { errorMessage } from '../api/errors'
-import type { DocumentItem } from '../api/types'
+import { ApiError, errorMessage } from '../api/errors'
+import type { Conversion, ConversionTarget, DocumentItem } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { Alert } from '../components/ui'
 import { DocumentsTable } from '../components/DocumentsTable'
 import { Icon } from '../components/icons'
+import { convertedName, failureMessage, targetLabel } from '../conversions'
 import { compressionPercent, formatBytes } from '../format'
+
+/** Intervalo entre consultas de conversões em andamento. */
+export const CONVERSION_POLL_MS = 1500
+
+interface ConversionEntry {
+  job: Conversion
+  sourceName: string
+}
+
+function isActive(job: Conversion): boolean {
+  return job.status === 'queued' || job.status === 'running'
+}
+
+const STATUS_LABEL: Record<Conversion['status'], string> = {
+  queued: 'Na fila',
+  running: 'Convertendo',
+  succeeded: 'Concluída',
+  failed: 'Falhou',
+}
 
 export function DocumentsPage() {
   const { me, refreshMe } = useAuth()
@@ -17,6 +37,8 @@ export function DocumentsPage() {
   const [uploading, setUploading] = useState<{ name: string; progress: number } | null>(
     null,
   )
+  const [conversions, setConversions] = useState<ConversionEntry[]>([])
+  const [pollTick, setPollTick] = useState(0)
   const fileInput = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
@@ -32,6 +54,81 @@ export function DocumentsPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load()
   }, [load])
+
+  const activeIds = conversions
+    .filter((c) => isActive(c.job))
+    .map((c) => c.job.id)
+    .join(',')
+
+  useEffect(() => {
+    if (!activeIds) return
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      const results = await Promise.all(
+        activeIds.split(',').map((id) =>
+          api.getConversion(id).catch((err: unknown): Conversion | null => {
+            // Trabalho expirado ou removido: encerra o acompanhamento.
+            if (err instanceof ApiError && err.status === 404) {
+              return {
+                id,
+                status: 'failed',
+                error_code: 'conversion_failed',
+              } as Conversion
+            }
+            return null
+          }),
+        ),
+      )
+      if (cancelled) return
+      const byId = new Map(
+        results.filter((r): r is Conversion => r !== null).map((r) => [r.id, r]),
+      )
+      setConversions((prev) =>
+        prev.map((c) => {
+          const next = byId.get(c.job.id)
+          return next ? { ...c, job: { ...c.job, ...next } } : c
+        }),
+      )
+      if ([...byId.values()].some((j) => j.status === 'succeeded')) {
+        await Promise.all([load(), refreshMe()])
+      }
+      if (!cancelled) setPollTick((t) => t + 1)
+    }, CONVERSION_POLL_MS)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [activeIds, pollTick, load, refreshMe])
+
+  async function loadTargets(doc: DocumentItem): Promise<ConversionTarget[]> {
+    const res = await api.conversionTargets(doc.id)
+    return res.targets
+  }
+
+  async function onConvert(doc: DocumentItem, target: ConversionTarget) {
+    setError(null)
+    setNotice(null)
+    try {
+      const job = await api.createConversion(doc.id, target)
+      setConversions((prev) => [
+        { job, sourceName: doc.name },
+        ...prev.filter((c) => c.job.id !== job.id),
+      ])
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }
+
+  async function onDownloadConverted(entry: ConversionEntry) {
+    const id = entry.job.output_document_id
+    if (!id) return
+    setError(null)
+    try {
+      await downloadDocument(id)
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }
 
   async function onFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -183,6 +280,60 @@ export function DocumentsPage() {
         </Alert>
       )}
 
+      {conversions.length > 0 && (
+        <section className="card conversions" aria-label="Conversões">
+          <div className="card-head">
+            <h2>Conversões</h2>
+            {conversions.some((c) => !isActive(c.job)) && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() =>
+                  setConversions((prev) => prev.filter((c) => isActive(c.job)))
+                }
+              >
+                Limpar concluídas
+              </button>
+            )}
+          </div>
+          <ul className="conversion-list">
+            {conversions.map((c) => {
+              const output = convertedName(c.sourceName, c.job.target_format)
+              return (
+                <li key={c.job.id} className="conversion-item">
+                  <div className="conversion-text">
+                    <span className="conversion-name" title={output}>
+                      {c.sourceName} → {targetLabel(c.job.target_format)}
+                    </span>
+                    <span
+                      className={`status conversion-status is-${c.job.status}`}
+                      role="status"
+                    >
+                      {c.job.status === 'failed'
+                        ? `${STATUS_LABEL.failed}: ${failureMessage(c.job.error_code)}`
+                        : c.job.status === 'succeeded'
+                          ? `${STATUS_LABEL.succeeded}: ${output}`
+                          : STATUS_LABEL[c.job.status]}
+                    </span>
+                  </div>
+                  {c.job.status === 'succeeded' && c.job.output_document_id && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label={`Baixar ${output}`}
+                      onClick={() => void onDownloadConverted(c)}
+                    >
+                      <Icon name="download" />
+                      Baixar
+                    </button>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+
       <section className="card">
         {items === null ? (
           error ? null : (
@@ -201,6 +352,15 @@ export function DocumentsPage() {
               busyId={busyId}
               onDownload={onDownload}
               onDelete={onDelete}
+              loadTargets={loadTargets}
+              onConvert={onConvert}
+              convertingIds={
+                new Set(
+                  conversions
+                    .filter((c) => isActive(c.job))
+                    .map((c) => c.job.source_document_id),
+                )
+              }
             />
           </>
         )}

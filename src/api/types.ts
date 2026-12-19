@@ -54,6 +54,24 @@ export interface DocumentItem {
   deduplicated?: boolean
 }
 
+export type ConversionTarget = 'png' | 'jpeg' | 'xlsx' | 'pdf' | 'md' | 'html'
+
+export type ConversionStatus = 'queued' | 'running' | 'succeeded' | 'failed'
+
+export interface Conversion {
+  id: string
+  source_document_id: string
+  target_format: ConversionTarget
+  status: ConversionStatus
+  created_at: string
+  started_at?: string
+  finished_at?: string
+  /** Presente quando status = succeeded. */
+  output_document_id?: string
+  /** Presente quando status = failed. */
+  error_code?: string
+}
+
 export interface DownloadTicket {
   url: string
   expires_at: string

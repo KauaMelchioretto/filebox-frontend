@@ -36,4 +36,61 @@ describe('DocumentsTable', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Confirmar exclusão' }))
     expect(onDelete).toHaveBeenCalledWith(doc)
   })
+
+  it('consulta os formatos e converte o documento escolhido', async () => {
+    const csv: DocumentItem = {
+      ...doc,
+      id: '22222222-2222-4222-8222-222222222222',
+      name: 'dados.csv',
+    }
+    const loadTargets = vi.fn().mockResolvedValue(['xlsx'])
+    const onConvert = vi.fn()
+    render(
+      <DocumentsTable
+        items={[csv, doc]}
+        onDownload={vi.fn()}
+        onDelete={vi.fn()}
+        loadTargets={loadTargets}
+        onConvert={onConvert}
+      />,
+    )
+    // PDF não é origem suportada: sem botão.
+    expect(screen.queryByRole('button', { name: 'Converter relatorio.pdf' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Converter dados.csv' }))
+    expect(loadTargets).toHaveBeenCalledWith(csv)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Converter para XLSX' }),
+    )
+    expect(onConvert).toHaveBeenCalledWith(csv, 'xlsx')
+  })
+
+  it('avisa quando o backend não oferece destino', async () => {
+    const md: DocumentItem = { ...doc, name: 'notas.md' }
+    render(
+      <DocumentsTable
+        items={[md]}
+        onDownload={vi.fn()}
+        onDelete={vi.fn()}
+        loadTargets={vi.fn().mockResolvedValue([])}
+        onConvert={vi.fn()}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Converter notas.md' }))
+    expect(await screen.findByText(/Conversão indisponível/)).toBeInTheDocument()
+  })
+
+  it('desabilita a ação enquanto a conversão está em andamento', () => {
+    const md: DocumentItem = { ...doc, name: 'notas.md' }
+    render(
+      <DocumentsTable
+        items={[md]}
+        onDownload={vi.fn()}
+        onDelete={vi.fn()}
+        loadTargets={vi.fn()}
+        onConvert={vi.fn()}
+        convertingIds={new Set([md.id])}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Converter notas.md' })).toBeDisabled()
+  })
 })

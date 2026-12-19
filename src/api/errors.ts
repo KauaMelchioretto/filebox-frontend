@@ -39,6 +39,9 @@ const MESSAGES: Record<string, string> = {
   insufficient_storage: 'Armazenamento insuficiente no servidor.',
   quota_exceeded: 'Você atingiu o limite de documentos da sua conta.',
   too_many_uploads: 'Há envios demais em andamento. Aguarde e tente de novo.',
+  unsupported_conversion:
+    'Este arquivo não pode ser convertido para o formato escolhido.',
+  conversion_queue_full: 'A fila de conversões está cheia. Aguarde e tente de novo.',
   not_ready: 'Servidor indisponível no momento. Tente novamente em instantes.',
   internal: 'Erro interno do servidor. Tente novamente mais tarde.',
   network: 'Não foi possível conectar ao servidor.',
