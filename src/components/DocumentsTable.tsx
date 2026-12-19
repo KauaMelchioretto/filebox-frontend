@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import type { DocumentItem } from '../api/types'
+import { errorMessage } from '../api/errors'
+import type { ConversionTarget, DocumentItem } from '../api/types'
+import { isConvertible, targetLabel } from '../conversions'
 import { compressionPercent, formatBytes, formatDate } from '../format'
 import { Icon } from './icons'
 
@@ -8,10 +10,53 @@ interface Props {
   busyId?: string | null
   onDownload: (doc: DocumentItem) => void
   onDelete: (doc: DocumentItem) => void
+  /** Destinos aceitos pelo backend; sem ele a ação Converter não aparece. */
+  loadTargets?: (doc: DocumentItem) => Promise<ConversionTarget[]>
+  onConvert?: (doc: DocumentItem, target: ConversionTarget) => void
+  /** Documentos com conversão em andamento. */
+  convertingIds?: ReadonlySet<string>
 }
 
-export function DocumentsTable({ items, busyId, onDownload, onDelete }: Props) {
+interface Picking {
+  id: string
+  targets: ConversionTarget[] | null
+  error: string | null
+}
+
+export function DocumentsTable({
+  items,
+  busyId,
+  onDownload,
+  onDelete,
+  loadTargets,
+  onConvert,
+  convertingIds,
+}: Props) {
   const [confirming, setConfirming] = useState<string | null>(null)
+  const [picking, setPicking] = useState<Picking | null>(null)
+  const canConvert = Boolean(loadTargets && onConvert)
+
+  async function startPicking(doc: DocumentItem) {
+    if (!loadTargets) return
+    setConfirming(null)
+    setPicking({ id: doc.id, targets: null, error: null })
+    try {
+      const targets = await loadTargets(doc)
+      setPicking((p) =>
+        p?.id === doc.id
+          ? {
+              id: doc.id,
+              targets,
+              error: targets.length ? null : 'Conversão indisponível para este arquivo.',
+            }
+          : p,
+      )
+    } catch (err) {
+      setPicking((p) =>
+        p?.id === doc.id ? { id: doc.id, targets: [], error: errorMessage(err) } : p,
+      )
+    }
+  }
 
   if (items.length === 0) {
     return (
@@ -60,7 +105,38 @@ export function DocumentsTable({ items, busyId, onDownload, onDelete }: Props) {
               </td>
               <td data-label="Data">{formatDate(d.created_at)}</td>
               <td className="actions">
-                {confirming === d.id ? (
+                {picking?.id === d.id ? (
+                  <>
+                    {picking.targets === null ? (
+                      <span className="muted">Verificando formatos…</span>
+                    ) : picking.error ? (
+                      <span className="muted" role="status">
+                        {picking.error}
+                      </span>
+                    ) : (
+                      picking.targets.map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => {
+                            setPicking(null)
+                            onConvert?.(d, t)
+                          }}
+                        >
+                          Converter para {targetLabel(t)}
+                        </button>
+                      ))
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setPicking(null)}
+                    >
+                      Cancelar
+                    </button>
+                  </>
+                ) : confirming === d.id ? (
                   <>
                     <button
                       type="button"
@@ -93,11 +169,26 @@ export function DocumentsTable({ items, busyId, onDownload, onDelete }: Props) {
                       <Icon name="download" />
                       Baixar
                     </button>
+                    {canConvert && isConvertible(d.name) && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={busyId === d.id || convertingIds?.has(d.id)}
+                        aria-label={`Converter ${d.name}`}
+                        onClick={() => void startPicking(d)}
+                      >
+                        <Icon name="convert" />
+                        {convertingIds?.has(d.id) ? 'Convertendo…' : 'Converter'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
                       aria-label={`Excluir ${d.name}`}
-                      onClick={() => setConfirming(d.id)}
+                      onClick={() => {
+                        setPicking(null)
+                        setConfirming(d.id)
+                      }}
                     >
                       <Icon name="trash" />
                       Excluir
