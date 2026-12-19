@@ -1,5 +1,6 @@
 import { NavLink, Outlet, useNavigate } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
+import { Icon } from './icons'
 
 export function Layout() {
   const { token, me, logout } = useAuth()
@@ -29,8 +30,13 @@ export function Layout() {
                 {me?.role === 'admin' && <NavLink to="/admin">Administração</NavLink>}
               </nav>
               <div className="header-user">
-                {me && <span className="muted">{me.nickname}</span>}
-                <button type="button" className="btn btn-ghost" onClick={handleLogout}>
+                {me && <span className="header-nick">{me.nickname}</span>}
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleLogout}
+                >
+                  <Icon name="logout" />
                   Sair
                 </button>
               </div>

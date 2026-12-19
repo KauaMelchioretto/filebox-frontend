@@ -1,4 +1,5 @@
 import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { Icon } from './icons'
 
 export function Alert({
   kind = 'error',
@@ -24,7 +25,7 @@ export function Alert({
           title="Fechar"
           onClick={onClose}
         >
-          <span aria-hidden="true">×</span>
+          <Icon name="x" />
         </button>
       )}
     </div>
@@ -83,8 +84,9 @@ export function SecretBox({ label, value }: { label: string; value: string }) {
       <span className="secret-label">{label}</span>
       <div className="secret-row">
         <code className="secret-value">{value}</code>
-        <button type="button" className="btn" onClick={copy}>
-          {copied ? 'Copiado!' : 'Copiar'}
+        <button type="button" className="btn btn-sm" onClick={copy}>
+          <Icon name={copied ? 'check' : 'copy'} />
+          {copied ? 'Copiado' : 'Copiar'}
         </button>
       </div>
     </div>

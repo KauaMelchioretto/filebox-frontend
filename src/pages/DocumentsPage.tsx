@@ -5,7 +5,8 @@ import type { DocumentItem } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { Alert } from '../components/ui'
 import { DocumentsTable } from '../components/DocumentsTable'
-import { formatBytes } from '../format'
+import { Icon } from '../components/icons'
+import { compressionPercent, formatBytes } from '../format'
 
 export function DocumentsPage() {
   const { me, refreshMe } = useAuth()
@@ -86,36 +87,16 @@ export function DocumentsPage() {
 
   const usage = me?.usage
   const pct = uploading ? Math.round(uploading.progress * 100) : 0
+  const usedPct =
+    usage && usage.quota_bytes > 0
+      ? Math.min(100, Math.round((usage.stored_bytes / usage.quota_bytes) * 100))
+      : null
+  const saved = usage ? Math.max(usage.original_bytes - usage.stored_bytes, 0) : 0
 
   return (
     <>
-      <h1>Documentos</h1>
-
-      {usage && me && (
-        <section className="stats" aria-label="Uso da conta">
-          <div className="stat">
-            <span className="stat-label">Documentos</span>
-            <span className="stat-value">
-              {usage.documents} /{' '}
-              {me.max_documents === null ? 'ilimitado' : me.max_documents}
-            </span>
-          </div>
-          <div className="stat">
-            <span className="stat-label">Espaço usado</span>
-            <span className="stat-value">
-              {formatBytes(usage.stored_bytes)}
-              {usage.quota_bytes > 0 ? ` / ${formatBytes(usage.quota_bytes)}` : ''}
-            </span>
-          </div>
-          <div className="stat">
-            <span className="stat-label">Tamanho original</span>
-            <span className="stat-value">{formatBytes(usage.original_bytes)}</span>
-          </div>
-        </section>
-      )}
-
-      <section className="card">
-        <h2>Enviar arquivo</h2>
+      <div className="page-head">
+        <h1>Documentos</h1>
         <input
           ref={fileInput}
           type="file"
@@ -128,17 +109,72 @@ export function DocumentsPage() {
           htmlFor="file-upload"
           className={`btn btn-primary${uploading ? ' is-disabled' : ''}`}
         >
-          Escolher arquivo
+          <Icon name="upload" />
+          Enviar arquivo
         </label>
-        {uploading && (
-          <div className="progress-wrap">
-            <p className="muted">
-              Enviando {uploading.name}… {pct}%
-            </p>
-            <progress max={100} value={pct} aria-label="Progresso do envio" />
+      </div>
+
+      {usage && me && (
+        <section className="usage" aria-label="Uso da conta">
+          <div className="stat stat-main">
+            <span className="stat-label">Espaço usado</span>
+            <span className="stat-value">
+              {formatBytes(usage.stored_bytes)}
+              {usage.quota_bytes > 0 && (
+                <span className="stat-of"> de {formatBytes(usage.quota_bytes)}</span>
+              )}
+            </span>
+            {usedPct !== null && (
+              <div
+                className="meter"
+                role="progressbar"
+                aria-label="Espaço usado da cota"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={usedPct}
+              >
+                <div
+                  className={`meter-fill${usedPct >= 90 ? ' is-high' : ''}`}
+                  style={{ width: `${usedPct}%` }}
+                />
+              </div>
+            )}
+            {usage.original_bytes > 0 && (
+              <p className="usage-saving">
+                Economia de{' '}
+                <span className="saving">
+                  {formatBytes(saved)} ·{' '}
+                  {compressionPercent(usage.original_bytes, usage.stored_bytes)}
+                </span>{' '}
+                com compressão e deduplicação
+              </p>
+            )}
           </div>
-        )}
-      </section>
+          <div className="stat">
+            <span className="stat-label">Documentos</span>
+            <span className="stat-value">
+              {usage.documents}
+              <span className="stat-of">
+                {me.max_documents === null ? ' sem limite' : ` de ${me.max_documents}`}
+              </span>
+            </span>
+          </div>
+          <div className="stat">
+            <span className="stat-label">Tamanho original</span>
+            <span className="stat-value">{formatBytes(usage.original_bytes)}</span>
+          </div>
+        </section>
+      )}
+
+      {uploading && (
+        <section className="card upload" aria-label="Envio em andamento">
+          <div className="upload-row">
+            <span className="upload-name">Enviando {uploading.name}</span>
+            <span className="upload-pct">{pct}%</span>
+          </div>
+          <progress max={100} value={pct} aria-label="Progresso do envio" />
+        </section>
+      )}
 
       {error && <Alert onClose={() => setError(null)}>{error}</Alert>}
       {notice && (
@@ -153,12 +189,20 @@ export function DocumentsPage() {
             <p className="muted">Carregando…</p>
           )
         ) : (
-          <DocumentsTable
-            items={items}
-            busyId={busyId}
-            onDownload={onDownload}
-            onDelete={onDelete}
-          />
+          <>
+            {items.length > 0 && (
+              <div className="card-head">
+                <h2>Seus documentos</h2>
+                <span className="count">{items.length}</span>
+              </div>
+            )}
+            <DocumentsTable
+              items={items}
+              busyId={busyId}
+              onDownload={onDownload}
+              onDelete={onDelete}
+            />
+          </>
         )}
       </section>
     </>
