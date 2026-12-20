@@ -6,6 +6,7 @@ import { LoginPage } from './pages/LoginPage'
 import { RegisterPage } from './pages/RegisterPage'
 import { RecoverPage } from './pages/RecoverPage'
 import { DocumentsPage } from './pages/DocumentsPage'
+import { ConvertPage } from './pages/ConvertPage'
 import { AccountPage } from './pages/AccountPage'
 import { AdminPage } from './pages/AdminPage'
 
@@ -24,6 +25,7 @@ export function App() {
         <Route path="recover" element={<RecoverPage />} />
         <Route element={<RequireAuth />}>
           <Route path="documents" element={<DocumentsPage />} />
+          <Route path="convert" element={<ConvertPage />} />
           <Route path="account" element={<AccountPage />} />
           <Route element={<RequireAdmin />}>
             <Route path="admin" element={<AdminPage />} />

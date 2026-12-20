@@ -56,6 +56,20 @@ export interface DocumentItem {
 
 export type ConversionTarget = 'png' | 'jpeg' | 'xlsx' | 'pdf' | 'md' | 'html'
 
+export interface ConversionTargets {
+  targets: ConversionTarget[]
+  unavailable_reason?: 'converter_not_configured'
+}
+
+/** Par aceito pela conversão avulsa (`GET /v1/convert/formats`). */
+export interface ConversionFormat {
+  source: string
+  target: ConversionTarget
+  max_bytes: number
+  /** Falso quando o conversor do par não está configurado no servidor. */
+  available: boolean
+}
+
 export type ConversionStatus = 'queued' | 'running' | 'succeeded' | 'failed'
 
 export interface Conversion {

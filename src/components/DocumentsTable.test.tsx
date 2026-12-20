@@ -43,7 +43,7 @@ describe('DocumentsTable', () => {
       id: '22222222-2222-4222-8222-222222222222',
       name: 'dados.csv',
     }
-    const loadTargets = vi.fn().mockResolvedValue(['xlsx'])
+    const loadTargets = vi.fn().mockResolvedValue({ targets: ['xlsx'] })
     const onConvert = vi.fn()
     render(
       <DocumentsTable
@@ -71,12 +71,14 @@ describe('DocumentsTable', () => {
         items={[md]}
         onDownload={vi.fn()}
         onDelete={vi.fn()}
-        loadTargets={vi.fn().mockResolvedValue([])}
+        loadTargets={vi.fn().mockResolvedValue({ targets: [] })}
         onConvert={vi.fn()}
       />,
     )
     await userEvent.click(screen.getByRole('button', { name: 'Converter notas.md' }))
-    expect(await screen.findByText(/Conversão indisponível/)).toBeInTheDocument()
+    expect(
+      await screen.findByText('Conversão indisponível para este arquivo.'),
+    ).toBeInTheDocument()
   })
 
   it('desabilita a ação enquanto a conversão está em andamento', () => {

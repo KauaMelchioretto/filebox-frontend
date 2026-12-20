@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { request, setUnauthorizedHandler, tokenStore } from './client'
+import { dispositionName, request, setUnauthorizedHandler, tokenStore } from './client'
 import { ApiError, errorMessage } from './errors'
 
 function problem(status: number, body: object, headers: Record<string, string> = {}) {
@@ -106,5 +106,17 @@ describe('api client', () => {
     await expect(
       request<void>('/v1/auth/logout', { method: 'POST' }),
     ).resolves.toBeUndefined()
+  })
+})
+
+describe('dispositionName', () => {
+  it('prefere filename* e cai no filename simples', () => {
+    expect(
+      dispositionName(
+        `attachment; filename="r_latorio.pdf"; filename*=UTF-8''r%C3%A9latorio.pdf`,
+      ),
+    ).toBe('rélatorio.pdf')
+    expect(dispositionName('attachment; filename="notas.html"')).toBe('notas.html')
+    expect(dispositionName(null)).toBeNull()
   })
 })

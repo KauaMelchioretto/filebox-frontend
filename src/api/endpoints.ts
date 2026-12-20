@@ -1,8 +1,18 @@
-import { apiBase, request, uploadFile, type UploadHandle } from './client'
+import {
+  apiBase,
+  convertFile,
+  request,
+  uploadFile,
+  type ConvertHandle,
+  type ConvertPhase,
+  type UploadHandle,
+} from './client'
 import type {
   AdminUser,
   Conversion,
+  ConversionFormat,
   ConversionTarget,
+  ConversionTargets,
   DocumentItem,
   DownloadTicket,
   Invite,
@@ -40,13 +50,21 @@ export const api = {
     request<DownloadTicket>(`/v1/documents/${id}/download-ticket`, { method: 'POST' }),
 
   conversionTargets: (id: string) =>
-    request<{ targets: ConversionTarget[] }>(`/v1/documents/${id}/conversions`),
+    request<ConversionTargets>(`/v1/documents/${id}/conversions`),
   createConversion: (id: string, target: ConversionTarget) =>
     request<Conversion>(`/v1/documents/${id}/conversions`, {
       method: 'POST',
       body: { target_format: target },
     }),
   getConversion: (id: string) => request<Conversion>(`/v1/conversions/${id}`),
+  conversionFormats: () =>
+    request<{ formats: ConversionFormat[] }>('/v1/convert/formats'),
+  /** Converte sem guardar o arquivo na conta. */
+  convertFile: (
+    file: File,
+    target: ConversionTarget,
+    onProgress: (phase: ConvertPhase, fraction: number | null) => void,
+  ): ConvertHandle => convertFile(file, target, onProgress),
 
   createInvite: (expiresInHours?: number) =>
     request<InviteCreated>('/v1/admin/invites', {

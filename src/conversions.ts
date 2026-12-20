@@ -53,6 +53,21 @@ export function convertedName(name: string, target: ConversionTarget): string {
   return `${dot < 0 ? name : name.slice(0, dot)}.${target}`
 }
 
+/** Extensões aceitas pelo seletor de arquivo da conversão avulsa. */
+export const CONVERTIBLE_ACCEPT = Object.keys(SOURCE_TARGET)
+  .map((ext) => `.${ext}`)
+  .join(',')
+
+/** Formato de origem que o backend associa ao nome (`.jpg` vira `jpeg`). */
+export function sourceFormat(name: string): string {
+  const ext = extension(name)
+  return ext === 'jpg' ? 'jpeg' : ext
+}
+
+export function isConversionFailure(code: string): boolean {
+  return code in FAILURE_MESSAGE
+}
+
 export function failureMessage(code: string | undefined): string {
   return (code && FAILURE_MESSAGE[code]) || 'não foi possível converter o arquivo'
 }

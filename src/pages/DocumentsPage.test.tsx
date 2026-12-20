@@ -46,6 +46,26 @@ afterEach(() => {
 })
 
 describe('DocumentsPage › conversões', () => {
+  it('avisa quando o conversor de DOCX para PDF não está parametrizado', async () => {
+    const docx = { ...csv, name: 'relatorio.DOCX' }
+    vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [docx] })
+    vi.spyOn(api, 'conversionTargets').mockResolvedValue({
+      targets: [],
+      unavailable_reason: 'converter_not_configured',
+    })
+    renderPage()
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Converter relatorio.DOCX' }),
+    )
+
+    expect(
+      await screen.findByText(
+        'Conversão indisponível para este arquivo. Serviço não parametrizado',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('enfileira, acompanha e oferece o download da cópia convertida', async () => {
     const list = vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [csv] })
     vi.spyOn(api, 'conversionTargets').mockResolvedValue({ targets: ['xlsx'] })
