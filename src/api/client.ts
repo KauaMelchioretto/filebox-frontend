@@ -126,3 +126,88 @@ export function uploadFile<T>(
   })
   return { promise, abort: () => xhr.abort() }
 }
+
+export type ConvertPhase = 'upload' | 'convert' | 'download'
+
+export interface ConvertHandle {
+  promise: Promise<{ blob: Blob; name: string | null }>
+  abort: () => void
+}
+
+/** Nome do arquivo em `Content-Disposition` (prefere `filename*`). */
+export function dispositionName(header: string | null): string | null {
+  if (!header) return null
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(header)
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1])
+    } catch {
+      // cai no filename simples
+    }
+  }
+  return /filename="([^"]*)"/i.exec(header)?.[1] ?? null
+}
+
+/**
+ * Converte um arquivo sem guardá-lo na conta. Informa o progresso do envio,
+ * a espera pela conversão e o recebimento do resultado.
+ */
+export function convertFile(
+  file: File,
+  target: string,
+  onProgress: (phase: ConvertPhase, fraction: number | null) => void,
+): ConvertHandle {
+  const xhr = new XMLHttpRequest()
+  const promise = new Promise<{ blob: Blob; name: string | null }>((resolve, reject) => {
+    const q = `name=${encodeURIComponent(file.name)}&target=${encodeURIComponent(target)}`
+    xhr.open('POST', `${apiBase()}/v1/convert?${q}`)
+    xhr.responseType = 'blob'
+    const token = tokenStore.get()
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+    xhr.setRequestHeader('Accept', 'application/octet-stream, application/problem+json')
+    onProgress('upload', 0)
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) onProgress('upload', e.loaded / e.total)
+    }
+    xhr.upload.onload = () => onProgress('convert', null)
+    xhr.onprogress = (e) => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress(
+          'download',
+          e.lengthComputable && e.total > 0 ? e.loaded / e.total : null,
+        )
+      }
+    }
+    xhr.onerror = () => reject(new ApiError({ status: 0, code: 'network' }))
+    xhr.onabort = () => reject(new DOMException('Conversão cancelada', 'AbortError'))
+    xhr.onload = async () => {
+      const body = xhr.response as Blob | null
+      if (xhr.status >= 200 && xhr.status < 300 && body) {
+        onProgress('download', 1)
+        resolve({
+          blob: body,
+          name: dispositionName(xhr.getResponseHeader('Content-Disposition')),
+        })
+        return
+      }
+      let payload: unknown
+      try {
+        payload = body ? JSON.parse(await body.text()) : undefined
+      } catch {
+        payload = undefined
+      }
+      const retry = Number(xhr.getResponseHeader('Retry-After'))
+      if (xhr.status === 401) handleUnauthorized()
+      reject(
+        problemFrom(
+          payload,
+          xhr.status,
+          Number.isFinite(retry) && retry > 0 ? retry : undefined,
+        ),
+      )
+    }
+    xhr.send(file)
+  })
+  return { promise, abort: () => xhr.abort() }
+}

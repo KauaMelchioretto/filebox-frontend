@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { errorMessage } from '../api/errors'
-import type { ConversionTarget, DocumentItem } from '../api/types'
+import { converterNotConfiguredMessage, errorMessage } from '../api/errors'
+import type { ConversionTarget, ConversionTargets, DocumentItem } from '../api/types'
 import { isConvertible, targetLabel } from '../conversions'
 import { compressionPercent, formatBytes, formatDate } from '../format'
 import { Icon } from './icons'
@@ -11,7 +11,7 @@ interface Props {
   onDownload: (doc: DocumentItem) => void
   onDelete: (doc: DocumentItem) => void
   /** Destinos aceitos pelo backend; sem ele a ação Converter não aparece. */
-  loadTargets?: (doc: DocumentItem) => Promise<ConversionTarget[]>
+  loadTargets?: (doc: DocumentItem) => Promise<ConversionTargets>
   onConvert?: (doc: DocumentItem, target: ConversionTarget) => void
   /** Documentos com conversão em andamento. */
   convertingIds?: ReadonlySet<string>
@@ -41,16 +41,14 @@ export function DocumentsTable({
     setConfirming(null)
     setPicking({ id: doc.id, targets: null, error: null })
     try {
-      const targets = await loadTargets(doc)
-      setPicking((p) =>
-        p?.id === doc.id
-          ? {
-              id: doc.id,
-              targets,
-              error: targets.length ? null : 'Conversão indisponível para este arquivo.',
-            }
-          : p,
-      )
+      const { targets, unavailable_reason } = await loadTargets(doc)
+      let error = null
+      if (unavailable_reason === 'converter_not_configured') {
+        error = converterNotConfiguredMessage
+      } else if (!targets.length) {
+        error = 'Conversão indisponível para este arquivo.'
+      }
+      setPicking((p) => (p?.id === doc.id ? { id: doc.id, targets, error } : p))
     } catch (err) {
       setPicking((p) =>
         p?.id === doc.id ? { id: doc.id, targets: [], error: errorMessage(err) } : p,

@@ -26,6 +26,7 @@ export function Layout() {
             <>
               <nav aria-label="Principal" className="nav">
                 <NavLink to="/documents">Documentos</NavLink>
+                <NavLink to="/convert">Converter</NavLink>
                 <NavLink to="/account">Conta</NavLink>
                 {me?.role === 'admin' && <NavLink to="/admin">Administração</NavLink>}
               </nav>

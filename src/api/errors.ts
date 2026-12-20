@@ -22,6 +22,9 @@ export class ApiError extends Error {
   }
 }
 
+export const converterNotConfiguredMessage =
+  'Conversão indisponível para este arquivo. Serviço não parametrizado'
+
 const MESSAGES: Record<string, string> = {
   invalid_request: 'Dados inválidos. Revise os campos e tente novamente.',
   unauthorized: 'Sessão expirada. Entre novamente.',
@@ -41,6 +44,7 @@ const MESSAGES: Record<string, string> = {
   too_many_uploads: 'Há envios demais em andamento. Aguarde e tente de novo.',
   unsupported_conversion:
     'Este arquivo não pode ser convertido para o formato escolhido.',
+  converter_not_configured: converterNotConfiguredMessage,
   conversion_queue_full: 'A fila de conversões está cheia. Aguarde e tente de novo.',
   not_ready: 'Servidor indisponível no momento. Tente novamente em instantes.',
   internal: 'Erro interno do servidor. Tente novamente mais tarde.',

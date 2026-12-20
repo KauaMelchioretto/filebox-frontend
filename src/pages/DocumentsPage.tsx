@@ -100,11 +100,6 @@ export function DocumentsPage() {
     }
   }, [activeIds, pollTick, load, refreshMe])
 
-  async function loadTargets(doc: DocumentItem): Promise<ConversionTarget[]> {
-    const res = await api.conversionTargets(doc.id)
-    return res.targets
-  }
-
   async function onConvert(doc: DocumentItem, target: ConversionTarget) {
     setError(null)
     setNotice(null)
@@ -352,7 +347,7 @@ export function DocumentsPage() {
               busyId={busyId}
               onDownload={onDownload}
               onDelete={onDelete}
-              loadTargets={loadTargets}
+              loadTargets={(doc) => api.conversionTargets(doc.id)}
               onConvert={onConvert}
               convertingIds={
                 new Set(
