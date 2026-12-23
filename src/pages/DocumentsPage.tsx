@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'reac
 import { api, downloadDocument } from '../api/endpoints'
 import { ApiError, errorMessage } from '../api/errors'
 import type { Conversion, ConversionTarget, DocumentItem } from '../api/types'
-import { DocumentUpload, type Compression, type Progress } from '../api/upload'
+import type { Compression } from '../api/upload'
 import { useAuth } from '../auth/AuthContext'
+import { useUploads } from '../uploads/UploadContext'
 import { Alert } from '../components/ui'
 import { DocumentsTable } from '../components/DocumentsTable'
 import { Icon } from '../components/icons'
@@ -36,15 +37,9 @@ export function DocumentsPage() {
   const [notice, setNotice] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [compression, setCompression] = useState<Compression>('auto')
-  const [uploading, setUploading] = useState<DocumentUpload | null>(null)
-  const [progress, setProgress] = useState<Progress>({
-    phase: 'Preparando',
-    processed: 0,
-    sent: 0,
-  })
-  const [paused, setPaused] = useState(false)
-  const controller = useRef<AbortController | null>(null)
-  useEffect(() => () => controller.current?.abort(), [])
+  const uploads = useUploads()
+  const { file: uploading, progress, paused, revision, dismiss } = uploads
+  useEffect(() => dismiss, [dismiss])
   const [conversions, setConversions] = useState<ConversionEntry[]>([])
   const [pollTick, setPollTick] = useState(0)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -61,7 +56,7 @@ export function DocumentsPage() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load()
-  }, [load])
+  }, [load, revision])
 
   const activeIds = conversions
     .filter((c) => isActive(c.job))
@@ -136,55 +131,10 @@ export function DocumentsPage() {
   function onFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     e.target.value = ''
-    if (!file || !me) return
-    const upload = new DocumentUpload(file, me.id, compression)
-    setUploading(upload)
-    void send(upload)
-  }
-
-  async function send(upload: DocumentUpload) {
-    const active = new AbortController()
-    controller.current = active
+    if (!file) return
     setError(null)
     setNotice(null)
-    setPaused(false)
-    setProgress({ phase: 'Preparando', processed: 0, sent: 0 })
-    try {
-      const doc = await upload.send(active.signal, setProgress)
-      setNotice(
-        doc.deduplicated
-          ? `“${doc.name}” enviado (deduplicado: o conteúdo já existia e não ocupou espaço extra).`
-          : `“${doc.name}” enviado com sucesso.`,
-      )
-      setUploading(null)
-      await Promise.all([load(), refreshMe().catch((err) => setError(errorMessage(err)))])
-    } catch (err) {
-      if (active.signal.aborted) return
-      setError(errorMessage(err))
-      if (
-        err instanceof ApiError &&
-        (err.status === 0 ||
-          err.status === 429 ||
-          (err.status >= 500 && err.status !== 507))
-      ) {
-        setPaused(true)
-      } else {
-        setUploading(null)
-        await upload.cancel().catch(() => {})
-        await load()
-      }
-    }
-  }
-
-  async function cancelUpload() {
-    controller.current?.abort()
-    setError(null)
-    setUploading(null)
-    try {
-      await uploading?.cancel()
-    } catch {
-      setError('Envio interrompido. A sessão no servidor será descartada ao expirar.')
-    }
+    uploads.start(file, compression)
   }
 
   async function onDownload(doc: DocumentItem) {
@@ -215,8 +165,8 @@ export function DocumentsPage() {
   }
 
   const usage = me?.usage
-  const pct = uploading?.file.size
-    ? Math.floor((100 * progress.processed) / uploading.file.size)
+  const pct = uploading?.size
+    ? Math.floor((100 * progress.processed) / uploading.size)
     : 0
   const usedPct =
     usage && usage.quota_bytes > 0
@@ -245,7 +195,7 @@ export function DocumentsPage() {
             className="sr-only"
             id="file-upload"
             onChange={onFile}
-            disabled={!me || uploading !== null}
+            disabled={uploading !== null}
           />
           <label
             htmlFor="file-upload"
@@ -312,40 +262,31 @@ export function DocumentsPage() {
       {uploading && (
         <section className="card upload" aria-label="Envio em andamento">
           <div className="upload-row">
-            <span className="upload-name">
-              {paused ? 'Pausado' : progress.phase} · {uploading.file.name}
+            <span className="upload-name" role="status">
+              {paused ? 'Pausado' : progress.phase} · {uploading.name}
             </span>
             <span className="upload-pct">{pct}%</span>
           </div>
           <progress max={100} value={pct} aria-label="Progresso do envio" />
           <div className="upload-actions">
-            <span className="muted" role="status">
+            <span className="muted">
               {formatBytes(progress.sent)} enviados{' '}
               {progress.encoding === 'zstd' && 'com Zstd'} · Original{' '}
-              {formatBytes(uploading.file.size)}
+              {formatBytes(uploading.size)}
             </span>
             {paused ? (
-              <button className="btn btn-sm" onClick={() => void send(uploading)}>
+              <button className="btn btn-sm" onClick={uploads.resume}>
                 Retomar
               </button>
             ) : (
               progress.phase !== 'Finalizando' && (
-                <button
-                  className="btn btn-sm"
-                  onClick={() => {
-                    controller.current?.abort()
-                    setPaused(true)
-                  }}
-                >
+                <button className="btn btn-sm" onClick={uploads.pause}>
                   Pausar
                 </button>
               )
             )}
             {(paused || progress.phase !== 'Finalizando') && (
-              <button
-                className="btn btn-ghost btn-sm"
-                onClick={() => void cancelUpload()}
-              >
+              <button className="btn btn-ghost btn-sm" onClick={uploads.cancel}>
                 Cancelar
               </button>
             )}
@@ -354,6 +295,12 @@ export function DocumentsPage() {
       )}
 
       {error && <Alert onClose={() => setError(null)}>{error}</Alert>}
+      {uploads.error && <Alert onClose={dismiss}>{uploads.error}</Alert>}
+      {uploads.notice && (
+        <Alert kind="success" onClose={dismiss}>
+          {uploads.notice}
+        </Alert>
+      )}
       {notice && (
         <Alert kind="success" onClose={() => setNotice(null)}>
           {notice}

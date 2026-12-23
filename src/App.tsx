@@ -9,6 +9,7 @@ import { DocumentsPage } from './pages/DocumentsPage'
 import { ConvertPage } from './pages/ConvertPage'
 import { AccountPage } from './pages/AccountPage'
 import { AdminPage } from './pages/AdminPage'
+import { UploadProvider } from './uploads/UploadContext'
 
 function Home() {
   const { token } = useAuth()
@@ -17,22 +18,24 @@ function Home() {
 
 export function App() {
   return (
-    <Routes>
-      <Route element={<Layout />}>
-        <Route index element={<Home />} />
-        <Route path="login" element={<LoginPage />} />
-        <Route path="register" element={<RegisterPage />} />
-        <Route path="recover" element={<RecoverPage />} />
-        <Route element={<RequireAuth />}>
-          <Route path="documents" element={<DocumentsPage />} />
-          <Route path="convert" element={<ConvertPage />} />
-          <Route path="account" element={<AccountPage />} />
-          <Route element={<RequireAdmin />}>
-            <Route path="admin" element={<AdminPage />} />
+    <UploadProvider>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route index element={<Home />} />
+          <Route path="login" element={<LoginPage />} />
+          <Route path="register" element={<RegisterPage />} />
+          <Route path="recover" element={<RecoverPage />} />
+          <Route element={<RequireAuth />}>
+            <Route path="documents" element={<DocumentsPage />} />
+            <Route path="convert" element={<ConvertPage />} />
+            <Route path="account" element={<AccountPage />} />
+            <Route element={<RequireAdmin />}>
+              <Route path="admin" element={<AdminPage />} />
+            </Route>
           </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Route>
-    </Routes>
+      </Routes>
+    </UploadProvider>
   )
 }

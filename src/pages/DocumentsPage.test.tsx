@@ -1,9 +1,12 @@
+import { File as NodeFile } from 'node:buffer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AuthContext, type AuthValue } from '../auth/AuthContext'
 import { api } from '../api/endpoints'
 import type { Conversion, DocumentItem } from '../api/types'
+import { FetchXhr } from '../test/xhr'
+import { UploadProvider } from '../uploads/UploadContext'
 import { DocumentsPage } from './DocumentsPage'
 
 const csv: DocumentItem = {
@@ -24,21 +27,25 @@ const queued: Conversion = {
   created_at: '2026-01-15T10:31:00Z',
 }
 
-function renderPage(refreshMe = vi.fn().mockResolvedValue(undefined)) {
+function renderPage(
+  refreshMe = vi.fn().mockResolvedValue(undefined),
+  me: AuthValue['me'] = null,
+) {
   const value: AuthValue = {
     token: 't',
-    me: null,
+    me,
     loading: false,
     login: vi.fn(),
     logout: vi.fn(),
     refreshMe,
   }
-  render(
+  const page = (visible: boolean) => (
     <AuthContext.Provider value={value}>
-      <DocumentsPage />
-    </AuthContext.Provider>,
+      <UploadProvider>{visible && <DocumentsPage />}</UploadProvider>
+    </AuthContext.Provider>
   )
-  return { refreshMe }
+  const { rerender } = render(page(true))
+  return { refreshMe, show: (visible: boolean) => rerender(page(visible)) }
 }
 
 afterEach(() => {
@@ -122,4 +129,125 @@ describe('DocumentsPage › conversões', () => {
       await screen.findByText(/Falhou: o arquivo está corrompido/, {}, { timeout: 4000 }),
     ).toBeInTheDocument()
   }, 10000)
+})
+
+describe('DocumentsPage › envio', () => {
+  const me = { id: 'u1', nickname: 'alice', role: 'user' } as AuthValue['me']
+  const session = { id: 'abc', chunk_size: 8, next_index: 0, received_bytes: 0 }
+  const acked = { ...session, next_index: 1, received_bytes: 3 }
+  type Reply = () => Response | Promise<Response>
+
+  /** Responde por método e registra a sequência de chamadas. */
+  function serve(replies: Record<string, Reply>) {
+    const calls: string[] = []
+    vi.stubGlobal('XMLHttpRequest', FetchXhr)
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const call = init.method + ' ' + url.replace(/^.*\/v1\/uploads/, '')
+      calls.push(call)
+      return replies[call]!()
+    })
+    return calls
+  }
+
+  async function choose() {
+    await userEvent.selectOptions(await screen.findByRole('combobox'), 'identity')
+    fireEvent.change(screen.getByLabelText('Enviar arquivo'), {
+      target: { files: [new NodeFile(['a,b'], 'dados.csv', { type: 'text/csv' })] },
+    })
+  }
+
+  const click = (name: string) => userEvent.click(screen.getByRole('button', { name }))
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('preserva o envio para retomar quando o login expira', async () => {
+    vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+    const calls = serve({
+      'POST ': () => Response.json(session),
+      'PUT /abc/chunks/0': () => Response.json({ code: 'unauthorized' }, { status: 401 }),
+    })
+    renderPage(undefined, me)
+    await choose()
+    expect(
+      await screen.findByText('Sessão expirada. Entre novamente.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retomar' })).toBeInTheDocument()
+    expect(calls).toEqual(['POST ', 'PUT /abc/chunks/0'])
+    expect(JSON.parse(Object.values(sessionStorage)[0] as string).id).toBe('abc')
+  })
+
+  it('pausa, retoma da mesma sessão e atualiza a lista ao terminar', async () => {
+    const list = vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+    const put = vi
+      .fn<Reply>()
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValue(Response.json(acked))
+    const calls = serve({
+      'POST ': () => Response.json(session),
+      'PUT /abc/chunks/0': put,
+      'GET /abc': () => Response.json(session),
+      'POST /abc/complete': () => Response.json(csv),
+    })
+    // Sem o perfil carregado, o envio continua disponível.
+    renderPage()
+    await choose()
+    await waitFor(() => expect(put).toHaveBeenCalled())
+    await click('Pausar')
+    expect(screen.getByText(/^Pausado/)).toBeInTheDocument()
+    await click('Retomar')
+    expect(
+      await screen.findByText('“dados.csv” enviado com sucesso.'),
+    ).toBeInTheDocument()
+    expect(calls).toEqual([
+      'POST ',
+      'PUT /abc/chunks/0',
+      'GET /abc',
+      'PUT /abc/chunks/0',
+      'POST /abc/complete',
+    ])
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+  })
+
+  it('cancela, descarta a sessão e atualiza a lista', async () => {
+    const list = vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+    const calls = serve({
+      'POST ': () => Response.json(session),
+      'PUT /abc/chunks/0': () => new Promise(() => {}),
+      'DELETE /abc': () => new Response(null, { status: 204 }),
+    })
+    renderPage(undefined, me)
+    await choose()
+    await waitFor(() => expect(calls).toHaveLength(2))
+    await click('Cancelar')
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    expect(calls.at(-1)).toBe('DELETE /abc')
+    expect(screen.queryByLabelText('Envio em andamento')).not.toBeInTheDocument()
+    expect(sessionStorage.length).toBe(0)
+  })
+
+  it('continua o envio ao sair da tela e mostra o resultado na volta', async () => {
+    vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+    let finish: (res: Response) => void = () => {}
+    const calls = serve({
+      'POST ': () => Response.json(session),
+      'PUT /abc/chunks/0': () => new Promise<Response>((resolve) => (finish = resolve)),
+      'POST /abc/complete': () => Response.json(csv),
+    })
+    const { show } = renderPage(undefined, me)
+    await choose()
+    await waitFor(() => expect(calls).toHaveLength(2))
+    show(false)
+    expect(screen.queryByLabelText('Envio em andamento')).not.toBeInTheDocument()
+    show(true)
+    expect(screen.getByLabelText('Envio em andamento')).toBeInTheDocument()
+    show(false)
+    finish(Response.json(acked))
+    await waitFor(() => expect(calls.at(-1)).toBe('POST /abc/complete'))
+    show(true)
+    expect(
+      await screen.findByText('“dados.csv” enviado com sucesso.'),
+    ).toBeInTheDocument()
+  })
 })
