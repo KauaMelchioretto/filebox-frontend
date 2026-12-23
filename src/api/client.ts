@@ -28,6 +28,7 @@ function handleUnauthorized() {
 export interface RequestOptions {
   method?: string
   body?: unknown
+  chunk?: { bytes: Uint8Array<ArrayBuffer>; sha256: string }
   /** Envia o token Bearer e trata 401 como sessão expirada. Padrão: true. */
   auth?: boolean
   signal?: AbortSignal
@@ -44,6 +45,10 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     Accept: 'application/json, application/problem+json',
   }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (opts.chunk) {
+    headers['Content-Type'] = 'application/octet-stream'
+    headers['X-Chunk-SHA256'] = opts.chunk.sha256
+  }
   if (auth) {
     const token = tokenStore.get()
     if (token) headers.Authorization = `Bearer ${token}`
@@ -54,7 +59,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     res = await fetch(`${apiBase()}${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: opts.chunk?.bytes ?? JSON.stringify(body),
       signal,
     })
   } catch (e) {
@@ -75,56 +80,14 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
   }
 
   if (res.status === 204) return undefined as T
-  const text = await res.text()
-  return (text ? JSON.parse(text) : undefined) as T
-}
-
-export interface UploadHandle {
-  promise: Promise<unknown>
-  abort: () => void
-}
-
-/** Envia o arquivo como corpo bruto (XMLHttpRequest, para expor o progresso). */
-export function uploadFile<T>(
-  file: File,
-  onProgress: (fraction: number) => void,
-): UploadHandle {
-  const xhr = new XMLHttpRequest()
-  const promise = new Promise<T>((resolve, reject) => {
-    xhr.open('POST', `${apiBase()}/v1/documents?name=${encodeURIComponent(file.name)}`)
-    const token = tokenStore.get()
-    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
-    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
-    xhr.setRequestHeader('Accept', 'application/json, application/problem+json')
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total)
-    }
-    xhr.onerror = () => reject(new ApiError({ status: 0, code: 'network' }))
-    xhr.onabort = () => reject(new DOMException('Envio cancelado', 'AbortError'))
-    xhr.onload = () => {
-      let payload: unknown
-      try {
-        payload = xhr.responseText ? JSON.parse(xhr.responseText) : undefined
-      } catch {
-        payload = undefined
-      }
-      if (xhr.status >= 200 && xhr.status < 300) {
-        onProgress(1)
-        resolve(payload as T)
-        return
-      }
-      const retry = Number(xhr.getResponseHeader('Retry-After'))
-      const err = problemFrom(
-        payload,
-        xhr.status,
-        Number.isFinite(retry) && retry > 0 ? retry : undefined,
-      )
-      if (xhr.status === 401) handleUnauthorized()
-      reject(err)
-    }
-    xhr.send(file)
-  })
-  return { promise, abort: () => xhr.abort() }
+  try {
+    const text = await res.text()
+    return (text ? JSON.parse(text) : undefined) as T
+  } catch (err) {
+    // A conexão também pode cair depois de receber os cabeçalhos de sucesso.
+    if (signal?.aborted) throw err
+    throw new ApiError({ status: 0, code: 'network' })
+  }
 }
 
 export type ConvertPhase = 'upload' | 'convert' | 'download'
