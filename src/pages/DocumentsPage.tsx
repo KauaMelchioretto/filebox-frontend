@@ -39,7 +39,6 @@ export function DocumentsPage() {
   const [compression, setCompression] = useState<Compression>('auto')
   const uploads = useUploads()
   const { file: uploading, progress, paused, revision, dismiss } = uploads
-  useEffect(() => dismiss, [dismiss])
   const [conversions, setConversions] = useState<ConversionEntry[]>([])
   const [pollTick, setPollTick] = useState(0)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -103,9 +102,15 @@ export function DocumentsPage() {
     }
   }, [activeIds, pollTick, load, refreshMe])
 
-  async function onConvert(doc: DocumentItem, target: ConversionTarget) {
+  function clearMessages() {
     setError(null)
     setNotice(null)
+    // O motivo de um envio pausado continua visível.
+    if (!uploading) dismiss()
+  }
+
+  async function onConvert(doc: DocumentItem, target: ConversionTarget) {
+    clearMessages()
     try {
       const job = await api.createConversion(doc.id, target)
       setConversions((prev) => [
@@ -132,8 +137,7 @@ export function DocumentsPage() {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    setError(null)
-    setNotice(null)
+    clearMessages()
     uploads.start(file, compression)
   }
 
@@ -150,8 +154,7 @@ export function DocumentsPage() {
   }
 
   async function onDelete(doc: DocumentItem) {
-    setError(null)
-    setNotice(null)
+    clearMessages()
     setBusyId(doc.id)
     try {
       await api.deleteDocument(doc.id)

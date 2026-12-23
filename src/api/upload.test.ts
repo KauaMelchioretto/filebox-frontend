@@ -224,3 +224,15 @@ it('avisa ao cancelar se o documento pode ter sido salvo', async () => {
   await expect(upload.send(signal, vi.fn())).rejects.toMatchObject({ code: 'network' })
   await expect(upload.cancel()).rejects.toThrow('Confira a lista')
 })
+
+it('avisa ao cancelar sem conexão após perder a confirmação', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json({ ...session, chunk_size: 128 }))
+    .mockResolvedValueOnce(json({ ...session, next_index: 1, received_bytes: 128 }))
+    .mockRejectedValue(new Error('offline'))
+  vi.stubGlobal('fetch', fetch)
+  const upload = new DocumentUpload(file, 'user', 'identity')
+  await expect(upload.send(signal, vi.fn())).rejects.toMatchObject({ code: 'network' })
+  await expect(upload.cancel()).rejects.toThrow('Confira a lista')
+})

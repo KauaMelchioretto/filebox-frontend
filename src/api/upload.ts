@@ -2,7 +2,7 @@ import { createSHA256, sha256 } from 'hash-wasm'
 import { apiBase, putChunk, request } from './client'
 import { Compressor } from './compression'
 import { ApiError } from './errors'
-import type { DocumentItem } from './types'
+import type { DocumentItem, Me } from './types'
 
 export type Compression = 'auto' | 'identity' | 'zstd'
 type Encoding = Exclude<Compression, 'auto'>
@@ -74,7 +74,8 @@ export class DocumentUpload {
 
   constructor(
     readonly file: File,
-    private user: string,
+    /** Sem o perfil carregado, é consultado no início do envio. */
+    private user: string | undefined,
     private mode: Compression,
   ) {}
 
@@ -120,8 +121,9 @@ export class DocumentUpload {
     try {
       await request(path, { method: 'DELETE' })
     } catch (err) {
-      if (!(err instanceof ApiError && err.status === 404)) throw err
+      // Sem a resposta de /complete, o documento pode ter sido gravado.
       if (checkpoint.completing) throw new Error(uncertain)
+      if (!(err instanceof ApiError && err.status === 404)) throw err
     }
   }
 
@@ -129,6 +131,7 @@ export class DocumentUpload {
     signal: AbortSignal,
     report: (progress: Progress) => void,
   ): Promise<DocumentItem> {
+    this.user ??= (await request<Me>('/v1/me', { signal })).id
     const { file } = this
     const compressor = new Compressor()
     const original = await createSHA256()

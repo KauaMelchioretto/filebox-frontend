@@ -1,8 +1,10 @@
 import { File as NodeFile } from 'node:buffer'
+import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { AuthContext, type AuthValue } from '../auth/AuthContext'
+import { AuthContext, AuthProvider, useAuth, type AuthValue } from '../auth/AuthContext'
+import { tokenStore } from '../api/client'
 import { api } from '../api/endpoints'
 import type { Conversion, DocumentItem } from '../api/types'
 import { FetchXhr } from '../test/xhr'
@@ -31,6 +33,7 @@ function renderPage(
   refreshMe = vi.fn().mockResolvedValue(undefined),
   me: AuthValue['me'] = null,
 ) {
+  vi.spyOn(tokenStore, 'get').mockReturnValue('t')
   const value: AuthValue = {
     token: 't',
     me,
@@ -142,7 +145,8 @@ describe('DocumentsPage › envio', () => {
     const calls: string[] = []
     vi.stubGlobal('XMLHttpRequest', FetchXhr)
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-      const call = init.method + ' ' + url.replace(/^.*\/v1\/uploads/, '')
+      const call =
+        init.method + ' ' + url.replace(/^.*(?=\/v1\/)/, '').replace('/v1/uploads', '')
       calls.push(call)
       return replies[call]!()
     })
@@ -152,7 +156,11 @@ describe('DocumentsPage › envio', () => {
   async function choose() {
     await userEvent.selectOptions(await screen.findByRole('combobox'), 'identity')
     fireEvent.change(screen.getByLabelText('Enviar arquivo'), {
-      target: { files: [new NodeFile(['a,b'], 'dados.csv', { type: 'text/csv' })] },
+      target: {
+        files: [
+          new NodeFile(['a,b'], 'dados.csv', { type: 'text/csv', lastModified: 1 }),
+        ],
+      },
     })
   }
 
@@ -189,8 +197,9 @@ describe('DocumentsPage › envio', () => {
       'PUT /abc/chunks/0': put,
       'GET /abc': () => Response.json(session),
       'POST /abc/complete': () => Response.json(csv),
+      'GET /v1/me': () => Response.json(me),
     })
-    // Sem o perfil carregado, o envio continua disponível.
+    // Sem o perfil carregado, o envio consulta o usuário antes de começar.
     renderPage()
     await choose()
     await waitFor(() => expect(put).toHaveBeenCalled())
@@ -201,6 +210,7 @@ describe('DocumentsPage › envio', () => {
       await screen.findByText('“dados.csv” enviado com sucesso.'),
     ).toBeInTheDocument()
     expect(calls).toEqual([
+      'GET /v1/me',
       'POST ',
       'PUT /abc/chunks/0',
       'GET /abc',
@@ -249,5 +259,117 @@ describe('DocumentsPage › envio', () => {
     expect(
       await screen.findByText('“dados.csv” enviado com sucesso.'),
     ).toBeInTheDocument()
+  })
+
+  /** Usa o login real: o 401 e o logout encerram a sessão da página. */
+  function renderApp() {
+    function Gate() {
+      const { token, login, logout } = useAuth()
+      if (!token) return <button onClick={() => void login('x', 'y')}>Entrar</button>
+      return (
+        <>
+          <button onClick={() => void logout()}>Sair</button>
+          <DocumentsPage />
+        </>
+      )
+    }
+    tokenStore.set('t1')
+    render(
+      <StrictMode>
+        <AuthProvider>
+          <UploadProvider>
+            <Gate />
+          </UploadProvider>
+        </AuthProvider>
+      </StrictMode>,
+    )
+  }
+  const auth = (user: () => AuthValue['me']): Record<string, Reply> => ({
+    'GET /v1/me': () =>
+      tokenStore.get()
+        ? Response.json(user())
+        : Response.json({ code: 'unauthorized' }, { status: 401 }),
+    'POST /v1/auth/login': () => Response.json({ access_token: 't2' }),
+    'POST /v1/auth/logout': () => new Response(null, { status: 204 }),
+  })
+
+  it('retoma a mesma sessão depois de um novo login', async () => {
+    vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+    const put = vi
+      .fn<Reply>()
+      .mockResolvedValueOnce(Response.json({ code: 'unauthorized' }, { status: 401 }))
+      .mockResolvedValue(Response.json(acked))
+    const calls = serve({
+      ...auth(() => me),
+      'POST ': () => Response.json(session),
+      'PUT /abc/chunks/0': put,
+      'GET /abc': () => Response.json(session),
+      'POST /abc/complete': () => Response.json(csv),
+    })
+    renderApp()
+    await choose()
+    await userEvent.click(await screen.findByRole('button', { name: 'Entrar' }))
+    await choose()
+    expect(
+      await screen.findByText('“dados.csv” enviado com sucesso.'),
+    ).toBeInTheDocument()
+    expect(calls.filter((c) => c === 'POST ')).toHaveLength(1)
+    expect(calls).toContain('GET /abc')
+  })
+
+  it('não mostra o envio nem o cancelamento de quem saiu para o próximo usuário', async () => {
+    vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+    let user = me
+    let created: (res: Response) => void = () => {}
+    const calls = serve({
+      ...auth(() => user),
+      'POST ': () => new Promise<Response>((resolve) => (created = resolve)),
+      'DELETE /abc': () => Response.json({ code: 'unauthorized' }, { status: 401 }),
+    })
+    renderApp()
+    await choose()
+    await waitFor(() => expect(calls).toContain('POST '))
+    await click('Cancelar')
+    await click('Sair')
+    await screen.findByRole('button', { name: 'Entrar' })
+    created(Response.json(session))
+    await waitFor(() => expect(calls).toContain('DELETE /abc'))
+    user = { ...me!, id: 'u2', nickname: 'bob' }
+    await click('Entrar')
+    expect(await screen.findByRole('combobox')).toBeInTheDocument()
+    await waitFor(() => expect(calls.at(-1)).toBe('GET /v1/me'))
+    expect(screen.queryByText(/Envio interrompido/)).not.toBeInTheDocument()
+  })
+
+  it('remove o envio em andamento ao sair da conta', async () => {
+    vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+    const calls = serve({
+      ...auth(() => me),
+      'POST ': () => Response.json(session),
+      'PUT /abc/chunks/0': () => new Promise(() => {}),
+    })
+    renderApp()
+    await choose()
+    await waitFor(() => expect(calls).toContain('PUT /abc/chunks/0'))
+    expect(screen.getByLabelText('Envio em andamento')).toBeInTheDocument()
+    await click('Sair')
+    await userEvent.click(await screen.findByRole('button', { name: 'Entrar' }))
+    expect(await screen.findByRole('combobox')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Envio em andamento')).not.toBeInTheDocument()
+  })
+
+  it('mantém o motivo da pausa ao trocar de tela', async () => {
+    vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+    serve({
+      'POST ': () => Response.json(session),
+      'PUT /abc/chunks/0': () => Promise.reject(new Error('offline')),
+    })
+    const { show } = renderPage(undefined, me)
+    await choose()
+    const reason = 'Não foi possível conectar ao servidor.'
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    show(false)
+    show(true)
+    expect(screen.getByText(reason)).toBeInTheDocument()
   })
 })
