@@ -28,7 +28,6 @@ function handleUnauthorized() {
 export interface RequestOptions {
   method?: string
   body?: unknown
-  chunk?: { bytes: Uint8Array<ArrayBuffer>; sha256: string }
   /** Envia o token Bearer e trata 401 como sessão expirada. Padrão: true. */
   auth?: boolean
   signal?: AbortSignal
@@ -45,10 +44,6 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     Accept: 'application/json, application/problem+json',
   }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
-  if (opts.chunk) {
-    headers['Content-Type'] = 'application/octet-stream'
-    headers['X-Chunk-SHA256'] = opts.chunk.sha256
-  }
   if (auth) {
     const token = tokenStore.get()
     if (token) headers.Authorization = `Bearer ${token}`
@@ -59,7 +54,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     res = await fetch(`${apiBase()}${path}`, {
       method,
       headers,
-      body: opts.chunk?.bytes ?? JSON.stringify(body),
+      body: JSON.stringify(body),
       signal,
     })
   } catch (e) {
@@ -88,6 +83,49 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     if (signal?.aborted) throw err
     throw new ApiError({ status: 0, code: 'network' })
   }
+}
+
+/** Envia uma parte. Usa XMLHttpRequest para informar os bytes transmitidos. */
+export function putChunk<T>(
+  path: string,
+  bytes: Uint8Array<ArrayBuffer>,
+  sha256: string,
+  signal: AbortSignal,
+  onProgress: (loaded: number) => void,
+): Promise<T> {
+  const xhr = new XMLHttpRequest()
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => xhr.abort()
+    const network = () => reject(new ApiError({ status: 0, code: 'network' }))
+    xhr.open('PUT', `${apiBase()}${path}`)
+    const token = tokenStore.get()
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+    xhr.setRequestHeader('Accept', 'application/json, application/problem+json')
+    xhr.setRequestHeader('X-Chunk-SHA256', sha256)
+    xhr.upload.onprogress = (e) => onProgress(e.loaded)
+    xhr.onerror = network
+    xhr.onabort = () => reject(signal.reason)
+    xhr.onloadend = () => signal.removeEventListener('abort', abort)
+    xhr.onload = () => {
+      let payload: unknown
+      try {
+        payload = JSON.parse(xhr.responseText)
+      } catch {
+        payload = undefined
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        if (payload) resolve(payload as T)
+        else network()
+        return
+      }
+      const retry = Number(xhr.getResponseHeader('Retry-After'))
+      if (xhr.status === 401) handleUnauthorized()
+      reject(problemFrom(payload, xhr.status, retry > 0 ? retry : undefined))
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    xhr.send(bytes)
+  })
 }
 
 export type ConvertPhase = 'upload' | 'convert' | 'download'

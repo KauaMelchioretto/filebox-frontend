@@ -1,6 +1,7 @@
 import { File as NodeFile } from 'node:buffer'
 import { createHash } from 'node:crypto'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { FetchXhr } from '../test/xhr'
 import { Compressor } from './compression'
 import { DocumentUpload } from './upload'
 
@@ -13,6 +14,10 @@ const hash = (bytes: string | Uint8Array) =>
   createHash('sha256').update(bytes).digest('hex')
 const json = (body: unknown) => Response.json(body)
 const frame = new Uint8Array([1, 2, 3, 4, 5])
+
+beforeEach(() => {
+  vi.stubGlobal('XMLHttpRequest', FetchXhr)
+})
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -132,4 +137,90 @@ it('não recria o documento se a confirmação se perder e a sessão desaparecer
   await expect(upload.send(signal, vi.fn())).rejects.toThrow('Confira a lista')
   expect(fetch).toHaveBeenCalledTimes(4)
   expect(sessionStorage.length).toBe(0)
+})
+
+it('junta quadros pequenos em uma única parte', async () => {
+  vi.spyOn(Compressor.prototype, 'compress').mockResolvedValue(frame)
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json({ ...session, chunk_size: 1024 }))
+    .mockResolvedValueOnce(json({ ...session, next_index: 1, received_bytes: 15 }))
+    .mockResolvedValueOnce(json({ name: file.name }))
+  vi.stubGlobal('fetch', fetch)
+  const large = new NodeFile([new Uint8Array(9 * 1024 * 1024)], 'grande.csv')
+  await new DocumentUpload(large as unknown as File, 'user', 'zstd').send(signal, vi.fn())
+  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(fetch.mock.calls[1]![1].body).toEqual(
+    new Uint8Array([...frame, ...frame, ...frame]),
+  )
+})
+
+it('descarta a sessão criada enquanto o envio era cancelado', async () => {
+  let created: (res: Response) => void = () => {}
+  const fetch = vi.fn((_: string, { method, signal }: RequestInit) =>
+    method === 'POST'
+      ? new Promise<Response>((resolve, reject) => {
+          created = resolve
+          signal?.addEventListener('abort', () => reject(signal.reason))
+        })
+      : Promise.resolve(new Response(null, { status: 204 })),
+  )
+  vi.stubGlobal('fetch', fetch)
+  const active = new AbortController()
+  const upload = new DocumentUpload(file, 'user', 'identity')
+  const pending = upload.send(active.signal, vi.fn()).catch((err: unknown) => err)
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+  active.abort()
+  const cancelled = upload.cancel()
+  created(json(session))
+  await Promise.all([pending, cancelled])
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch).toHaveBeenLastCalledWith(
+    expect.stringMatching(/uploads\/abc$/),
+    expect.objectContaining({ method: 'DELETE' }),
+  )
+  expect(sessionStorage.length).toBe(0)
+})
+
+it('recomeça em uma sessão nova quando a anterior expirou', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json({ ...session, chunk_size: 128 }))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(Response.json({ code: 'not_found' }, { status: 404 }))
+    .mockResolvedValueOnce(json({ ...session, id: 'nova', chunk_size: 128 }))
+    .mockResolvedValueOnce(json({ ...session, next_index: 1, received_bytes: 128 }))
+    .mockResolvedValueOnce(json({ name: file.name }))
+  vi.stubGlobal('fetch', fetch)
+  const upload = new DocumentUpload(file, 'user', 'identity')
+  await expect(upload.send(signal, vi.fn())).rejects.toMatchObject({ code: 'network' })
+  expect((await upload.send(signal, vi.fn())).name).toBe(file.name)
+  expect(fetch.mock.calls[4]![0]).toMatch(/uploads\/nova\/chunks\/0$/)
+  expect(sessionStorage.length).toBe(0)
+})
+
+it('informa o progresso durante a transmissão de um arquivo pequeno', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json({ ...session, chunk_size: 128 }))
+    .mockResolvedValueOnce(json({ ...session, next_index: 1, received_bytes: 128 }))
+    .mockResolvedValueOnce(json({ name: file.name }))
+  vi.stubGlobal('fetch', fetch)
+  const report = vi.fn()
+  await new DocumentUpload(file, 'user', 'identity').send(signal, report)
+  const during = { phase: 'Enviando', processed: 64, sent: 64, encoding: 'identity' }
+  expect(report).toHaveBeenCalledWith(during)
+})
+
+it('avisa ao cancelar se o documento pode ter sido salvo', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json({ ...session, chunk_size: 128 }))
+    .mockResolvedValueOnce(json({ ...session, next_index: 1, received_bytes: 128 }))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(Response.json({ code: 'not_found' }, { status: 404 }))
+  vi.stubGlobal('fetch', fetch)
+  const upload = new DocumentUpload(file, 'user', 'identity')
+  await expect(upload.send(signal, vi.fn())).rejects.toMatchObject({ code: 'network' })
+  await expect(upload.cancel()).rejects.toThrow('Confira a lista')
 })

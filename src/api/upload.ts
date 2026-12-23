@@ -1,5 +1,5 @@
 import { createSHA256, sha256 } from 'hash-wasm'
-import { apiBase, request, type RequestOptions } from './client'
+import { apiBase, putChunk, request } from './client'
 import { Compressor } from './compression'
 import { ApiError } from './errors'
 import type { DocumentItem } from './types'
@@ -27,18 +27,17 @@ interface Checkpoint {
 }
 
 const blockSize = 4 * 1024 * 1024
+const maxPartSize = 2 * blockSize
+// Limita quanto do original cabe em uma parte, para o progresso não parar.
+const maxPartBlocks = 16
 
 // Arquivos muito compressíveis podem atingir o limite de requisições da API.
 // Só repetir quando o limitador recusou a requisição antes de processá-la.
-async function sendRequest<T>(
-  path: string,
-  options: RequestOptions & { signal: AbortSignal },
-) {
-  const { signal } = options
+async function retryLimited<T>(signal: AbortSignal, send: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted()
     try {
-      return await request<T>(path, options)
+      return await send()
     } catch (err) {
       if (
         !(err instanceof ApiError) ||
@@ -65,9 +64,13 @@ async function sendRequest<T>(
   }
 }
 
+const uncertain =
+  'Não foi possível confirmar a conclusão. Confira a lista antes de reenviar.'
+
 export class DocumentUpload {
   private key = ''
   private checkpoint?: Checkpoint
+  private creating?: Promise<Session>
 
   constructor(
     readonly file: File,
@@ -85,18 +88,40 @@ export class DocumentUpload {
   }
 
   private clear() {
+    const saved = sessionStorage.getItem(this.key)
+    // Outro envio do mesmo arquivo pode já ter gravado a própria sessão.
+    if (saved && JSON.parse(saved).id === this.checkpoint?.id)
+      sessionStorage.removeItem(this.key)
     this.checkpoint = undefined
-    sessionStorage.removeItem(this.key)
+  }
+
+  // Interromper a criação perderia o identificador de uma sessão já aberta no
+  // servidor, que contaria no limite por usuário até expirar.
+  private async create(encoding: Encoding, signal: AbortSignal) {
+    const { file } = this
+    const body = {
+      name: file.name,
+      mime_type: file.type || 'application/octet-stream',
+      size: file.size,
+      encoding,
+    }
+    const session = await retryLimited(signal, () =>
+      request<Session>('/v1/uploads', { method: 'POST', body }),
+    )
+    this.save({ id: session.id, encoding })
+    return session
   }
 
   async cancel() {
+    await this.creating?.catch(() => {})
     if (!this.checkpoint) return
-    const path = this.path
+    const { path, checkpoint } = this
     this.clear()
     try {
       await request(path, { method: 'DELETE' })
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 404)) throw err
+      if (checkpoint.completing) throw new Error(uncertain)
     }
   }
 
@@ -118,6 +143,7 @@ export class DocumentUpload {
       file.lastModified,
     ]
     this.key = 'filebox.upload.v1.' + (await sha256(JSON.stringify(identity)))
+    await this.creating?.catch(() => {})
     signal.throwIfAborted()
     const saved = sessionStorage.getItem(this.key)
     if (saved) this.checkpoint = JSON.parse(saved)
@@ -128,12 +154,22 @@ export class DocumentUpload {
       return new Uint8Array(data)
     }
     try {
-      let session: Session
+      let session: Session | undefined
       let firstFrame: Uint8Array<ArrayBuffer> | undefined
       const first = await read(0)
       if (this.checkpoint) {
-        session = await sendRequest<Session>(this.path, { signal })
-      } else {
+        try {
+          session = await retryLimited(signal, () =>
+            request<Session>(this.path, { signal }),
+          )
+        } catch (err) {
+          const expired = err instanceof ApiError && err.status === 404
+          if (!expired || this.checkpoint.completing) throw err
+          // Nada foi gravado ainda, então recomeça em uma sessão nova.
+          this.clear()
+        }
+      }
+      if (!session) {
         let encoding: Encoding = this.mode === 'zstd' ? 'zstd' : 'identity'
         if (this.mode !== 'identity' && first.length) {
           try {
@@ -145,37 +181,63 @@ export class DocumentUpload {
         }
         if (!file.size) encoding = 'identity'
         signal.throwIfAborted()
-        session = await sendRequest<Session>('/v1/uploads', {
-          method: 'POST',
-          signal,
-          body: {
-            name: file.name,
-            mime_type: file.type || 'application/octet-stream',
-            size: file.size,
-            encoding,
-          },
-        })
-        this.save({ id: session.id, encoding })
+        this.creating = this.create(encoding, signal)
+        try {
+          session = await this.creating
+        } finally {
+          this.creating = undefined
+        }
+        signal.throwIfAborted()
       }
       const { encoding } = this.checkpoint!
       const { chunk_size, next_index, received_bytes } = session
       if (!Number.isSafeInteger(chunk_size) || chunk_size < 1)
         throw new Error('Tamanho de parte inválido.')
+      const partSize = Math.min(chunk_size, maxPartSize)
+      let part = new Uint8Array(partSize)
+      let filled = 0
+      let blocks = 0
       let index = 0
       let sent = 0
+      // Trecho do original que a parte em montagem representa.
+      let confirmed = 0
+      let covered = 0
       const mismatch = () =>
         new Error(
           'Os dados não correspondem ao envio anterior. Selecione o arquivo original.',
         )
+      const flush = async () => {
+        signal.throwIfAborted()
+        const bytes = part.subarray(0, filled)
+        const advance = (loaded: number) =>
+          report({
+            phase: index < next_index ? 'Retomando' : 'Enviando',
+            processed: confirmed + (covered - confirmed) * Math.min(1, loaded / filled),
+            sent: Math.max(sent + Math.min(loaded, filled), received_bytes),
+            encoding,
+          })
+        if (index === next_index && sent !== received_bytes) throw mismatch()
+        advance(0)
+        if (index >= next_index) {
+          const hash = await sha256(bytes)
+          const path = this.path + '/chunks/' + index
+          const ack = await retryLimited(signal, () =>
+            putChunk<Session>(path, bytes, hash, signal, advance),
+          )
+          if (ack.next_index !== index + 1 || ack.received_bytes !== sent + filled)
+            throw mismatch()
+        }
+        advance(filled)
+        sent += filled
+        confirmed = covered
+        index++
+        blocks = 0
+        filled = 0
+        part = new Uint8Array(partSize)
+      }
       // next_index conta partes na rede, não blocos originais. Recriamos o fluxo
       // para validar o ponto de retomada e recalcular o SHA-256 do original.
       for (let offset = 0; offset < file.size; offset += blockSize) {
-        report({
-          phase: index < next_index ? 'Retomando' : 'Enviando',
-          processed: offset,
-          sent: Math.max(sent, received_bytes),
-          encoding,
-        })
         const bytes = offset === 0 ? first : await read(offset)
         original.update(bytes)
         const frame =
@@ -183,42 +245,37 @@ export class DocumentUpload {
             ? bytes
             : (firstFrame ?? (await compressor.compress(bytes, signal)))
         firstFrame = undefined
-        for (let start = 0; start < frame.length; start += chunk_size) {
-          signal.throwIfAborted()
-          const part = frame.subarray(start, start + chunk_size)
-          if (index === next_index && sent !== received_bytes) throw mismatch()
-          if (index >= next_index) {
-            const ack = await sendRequest<Session>(this.path + '/chunks/' + index, {
-              method: 'PUT',
-              signal,
-              chunk: { bytes: part, sha256: await sha256(part) },
-            })
-            if (ack.next_index !== index + 1 || ack.received_bytes !== sent + part.length)
-              throw mismatch()
-          }
-          sent += part.length
-          index++
+        // Quadros pequenos vão juntos na mesma parte. Uma parte por quadro
+        // esgotaria o limite de requisições em arquivos muito compressíveis.
+        for (let start = 0; start < frame.length;) {
+          const piece = frame.subarray(start, start + partSize - filled)
+          part.set(piece, filled)
+          filled += piece.length
+          start += piece.length
+          covered = offset + bytes.length * (start / frame.length)
+          if (filled === partSize) await flush()
         }
+        if (++blocks >= maxPartBlocks && filled) await flush()
       }
+      if (filled) await flush()
       if (index < next_index || (index === next_index && sent !== received_bytes))
         throw mismatch()
       signal.throwIfAborted()
       report({ phase: 'Finalizando', processed: file.size, sent, encoding })
       this.save({ ...this.checkpoint!, completing: true })
-      const doc = await sendRequest<DocumentItem>(this.path + '/complete', {
-        method: 'POST',
-        signal,
-        body: { sha256: original.digest('hex') },
-      })
+      const body = { sha256: original.digest('hex') }
+      const doc = await retryLimited(signal, () =>
+        request<DocumentItem>(this.path + '/complete', { method: 'POST', signal, body }),
+      )
       this.clear()
       return doc
     } catch (err) {
       if (err instanceof ApiError && err.status === 404 && this.checkpoint) {
-        const uncertain = this.checkpoint.completing
+        const { completing } = this.checkpoint
         this.clear()
         throw new Error(
-          uncertain
-            ? 'Não foi possível confirmar a conclusão. Confira a lista antes de reenviar.'
+          completing
+            ? uncertain
             : 'A sessão de envio expirou. Selecione o arquivo novamente.',
         )
       }
