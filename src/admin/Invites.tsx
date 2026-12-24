@@ -9,6 +9,7 @@ function inviteStatus(i: Invite): string {
   if (i.revoked_at) return 'Revogado'
   if (i.used_at) return `Usado${i.used_by_nickname ? ` por ${i.used_by_nickname}` : ''}`
   if (new Date(i.expires_at).getTime() < Date.now()) return 'Expirado'
+  if (i.suspended) return 'Suspenso'
   return 'Ativo'
 }
 
@@ -118,18 +119,19 @@ export function Invites({ revision }: Props) {
             </thead>
             <tbody>
               {items.map((i) => {
-                const active = inviteStatus(i) === 'Ativo'
+                const status = inviteStatus(i)
+                const active = status === 'Ativo'
                 return (
                   <tr key={i.id}>
                     <td>{formatDate(i.created_at)}</td>
                     <td>{formatDate(i.expires_at)}</td>
                     <td>
                       <span className={`status${active ? ' status-active' : ''}`}>
-                        {inviteStatus(i)}
+                        {status}
                       </span>
                     </td>
                     <td className="actions">
-                      {active &&
+                      {(active || status === 'Suspenso') &&
                         (confirming === i.id ? (
                           <>
                             <button

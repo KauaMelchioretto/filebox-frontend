@@ -463,6 +463,28 @@ describe('AdminPage › exclusão de conta', () => {
     expect(screen.queryByRole('button', { name: 'Revogar' })).not.toBeInTheDocument()
   })
 
+  it('mostra como suspenso o convite de um administrador inativo', async () => {
+    setup([admin])
+    vi.mocked(api.listInvites).mockResolvedValue({
+      items: [
+        {
+          id: 'convite',
+          created_at: '2026-01-15T10:30:00Z',
+          expires_at: '2999-01-01T00:00:00Z',
+          suspended: true,
+        },
+      ],
+    })
+    vi.spyOn(api, 'createInvite').mockResolvedValue({
+      id: 'novo',
+      code: 'codigo',
+      expires_at: '2999-01-01T00:00:00Z',
+    })
+    await click('Criar convite')
+    expect(await screen.findByText('Suspenso')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Revogar' })).toBeInTheDocument()
+  })
+
   it('tenta novamente e pede a senha quando preciso', async () => {
     const remove = vi
       .spyOn(api, 'deleteUser')

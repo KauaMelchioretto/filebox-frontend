@@ -168,6 +168,8 @@ export interface Invite {
   expires_at: string
   used_at?: string | null
   used_by_nickname?: string | null
+  /** O administrador que o criou está inativo; volta a valer se ele for reativado. */
+  suspended?: boolean
   revoked_at?: string | null
 }
 
