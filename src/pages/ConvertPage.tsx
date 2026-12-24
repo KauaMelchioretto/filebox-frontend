@@ -3,17 +3,19 @@ import { Link } from 'react-router'
 import type { ConvertHandle, ConvertPhase } from '../api/client'
 import { api } from '../api/endpoints'
 import { ApiError, converterNotConfiguredMessage, errorMessage } from '../api/errors'
-import type { ConversionFormat, ConversionTarget } from '../api/types'
+import type { ConversionFormat, ConversionTarget, SheetList } from '../api/types'
 import { Alert } from '../components/ui'
 import { Icon } from '../components/icons'
 import {
   CONVERTIBLE_ACCEPT,
+  conversionError,
   convertedName,
   failureMessage,
-  isConversionFailure,
   sourceFormat,
   targetLabel,
+  warningMessages,
 } from '../conversions'
+import { SheetField } from '../conversionsSheetField'
 import { formatBytes } from '../format'
 
 const SOURCE_LABEL: Record<string, string> = { jpeg: 'JPG/JPEG', md: 'Markdown' }
@@ -43,6 +45,21 @@ interface Result {
   url: string
   name: string
   size: number
+  warnings: string[]
+}
+
+/** Um arquivo salvo depois da escolha não pode mais ser lido e parece falha de rede. */
+async function sourceError(err: unknown, source: File): Promise<string> {
+  if (err instanceof ApiError && err.code === 'network') {
+    try {
+      await source.slice(0, 1).arrayBuffer()
+    } catch (unreadable) {
+      if (unreadable instanceof DOMException) {
+        return 'O arquivo mudou no disco. Escolha-o de novo.'
+      }
+    }
+  }
+  return conversionError(err)
 }
 
 /** Destinos possíveis para o arquivo escolhido, ou o motivo de não haver nenhum. */
@@ -72,11 +89,8 @@ function optionsFor(
   return { targets: fits.map((f) => f.target), problem: null }
 }
 
-function convertError(err: unknown): string {
-  if (err instanceof ApiError && isConversionFailure(err.code)) {
-    return `Não foi possível converter: ${failureMessage(err.code)}.`
-  }
-  return errorMessage(err)
+function picksSheet(file: File, target: ConversionTarget | ''): boolean {
+  return target === 'csv' && sourceFormat(file.name) === 'xlsx'
 }
 
 export function ConvertPage() {
@@ -87,6 +101,10 @@ export function ConvertPage() {
   const [progress, setProgress] = useState<Progress | null>(null)
   const [result, setResult] = useState<Result | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [sheets, setSheets] = useState<SheetList | null>(null)
+  const [sheet, setSheet] = useState<number | null>(null)
+  const [sheetsError, setSheetsError] = useState<string | null>(null)
+  const sheetsRequest = useRef<AbortController | null>(null)
   const handle = useRef<ConvertHandle | null>(null)
   const resultUrl = useRef<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -100,6 +118,7 @@ export function ConvertPage() {
     return () => {
       alive = false
       handle.current?.abort()
+      sheetsRequest.current?.abort()
       if (resultUrl.current) URL.revokeObjectURL(resultUrl.current)
     }
   }, [])
@@ -112,6 +131,42 @@ export function ConvertPage() {
 
   const options = file && formats ? optionsFor(file, formats) : null
   const busy = progress !== null
+  const needsSheet = file !== null && picksSheet(file, target)
+  const readingSheets = needsSheet && !sheets && !sheetsError
+
+  function clearSheets() {
+    sheetsRequest.current?.abort()
+    sheetsRequest.current = null
+    setSheets(null)
+    setSheet(null)
+    setSheetsError(null)
+  }
+
+  async function readSheets(source: File) {
+    clearSheets()
+    const request = new AbortController()
+    sheetsRequest.current = request
+    try {
+      const list = await api.fileSheets(source, request.signal)
+      if (request.signal.aborted) return
+      if (!list.sheets.length) {
+        setSheetsError(
+          `Não foi possível converter: ${failureMessage('no_visible_sheet')}.`,
+        )
+        return
+      }
+      setSheets(list)
+      setSheet(list.sheets.length === 1 ? (list.sheets[0]?.index ?? null) : null)
+    } catch (err) {
+      const message = await sourceError(err, source)
+      if (!request.signal.aborted) setSheetsError(message)
+    }
+  }
+
+  function prepareSheets(source: File | null, to: ConversionTarget | undefined) {
+    if (source && to && picksSheet(source, to)) void readSheets(source)
+    else clearSheets()
+  }
 
   function onFile(e: ChangeEvent<HTMLInputElement>) {
     const next = e.target.files?.[0] ?? null
@@ -120,27 +175,36 @@ export function ConvertPage() {
     setFile(next)
     const first = next && formats ? optionsFor(next, formats).targets[0] : undefined
     setTarget(first ?? '')
+    prepareSheets(next, first)
   }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
-    if (!file || !target || busy) return
+    if (!file || !target || busy || (needsSheet && sheet === null)) return
     clearResult()
     setError(null)
     setProgress({ phase: 'upload', fraction: 0 })
     try {
-      handle.current = api.convertFile(file, target, (phase, fraction) =>
-        setProgress({ phase, fraction }),
-      )
-      const { blob, name } = await handle.current.promise
+      const report = (phase: ConvertPhase, fraction: number | null) =>
+        setProgress({ phase, fraction })
+      handle.current =
+        needsSheet && sheet !== null
+          ? api.convertFile(file, target, report, sheet)
+          : api.convertFile(file, target, report)
+      const { blob, name, warnings } = await handle.current.promise
       const url = URL.createObjectURL(blob)
       resultUrl.current = url
-      setResult({ url, name: name ?? convertedName(file.name, target), size: blob.size })
+      setResult({
+        url,
+        name: name ?? convertedName(file.name, target),
+        size: blob.size,
+        warnings: warningMessages(warnings),
+      })
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         setError('Conversão cancelada.')
       } else {
-        setError(convertError(err))
+        setError(await sourceError(err, file))
       }
     } finally {
       handle.current = null
@@ -150,6 +214,7 @@ export function ConvertPage() {
 
   function reset() {
     clearResult()
+    clearSheets()
     setError(null)
     setFile(null)
     setTarget('')
@@ -176,6 +241,7 @@ export function ConvertPage() {
               Escolha o arquivo no campo <strong>Arquivo para converter</strong>.
             </li>
             <li>Selecione o formato de destino entre as opções disponíveis para ele.</li>
+            <li>Se a planilha tiver várias abas, escolha qual vai para o CSV.</li>
             <li>
               Clique em <strong>Converter</strong> e acompanhe o progresso.
             </li>
@@ -220,6 +286,10 @@ export function ConvertPage() {
                 id="convert-file"
                 type="file"
                 accept={CONVERTIBLE_ACCEPT}
+                // Sem isto o navegador ignora a escolha do mesmo arquivo salvo de novo.
+                onClick={(e) => {
+                  e.currentTarget.value = ''
+                }}
                 onChange={onFile}
                 disabled={busy || formats === null}
                 aria-describedby={options?.problem ? 'convert-file-err' : undefined}
@@ -243,7 +313,11 @@ export function ConvertPage() {
                 <select
                   id="convert-target"
                   value={target}
-                  onChange={(e) => setTarget(e.target.value as ConversionTarget)}
+                  onChange={(e) => {
+                    const next = e.target.value as ConversionTarget
+                    setTarget(next)
+                    prepareSheets(file, next)
+                  }}
                   disabled={busy}
                 >
                   {options.targets.length > 1 && (
@@ -260,12 +334,47 @@ export function ConvertPage() {
               </div>
             )}
 
+            {readingSheets && (
+              <p className="hint" role="status">
+                Lendo as abas da planilha…
+              </p>
+            )}
+            {file && sheetsError && (
+              <>
+                <Alert>{sheetsError}</Alert>
+                <button
+                  type="button"
+                  className="btn btn-sm sheet-retry"
+                  onClick={() => void readSheets(file)}
+                >
+                  Ler as abas de novo
+                </button>
+              </>
+            )}
+            {sheets && (
+              <SheetField
+                list={sheets}
+                value={sheet}
+                disabled={busy}
+                onChange={(index) => {
+                  clearResult()
+                  setSheet(index)
+                }}
+              />
+            )}
+
             {!result && (
               <div className="convert-actions">
                 <button
                   type="submit"
                   className="btn btn-primary"
-                  disabled={!file || !target || busy || !!options?.problem}
+                  disabled={
+                    !file ||
+                    !target ||
+                    busy ||
+                    !!options?.problem ||
+                    (needsSheet && sheet === null)
+                  }
                 >
                   <Icon name="convert" />
                   {busy ? 'Convertendo…' : 'Converter'}
@@ -318,6 +427,13 @@ export function ConvertPage() {
                 Conversão concluída com sucesso. “{result.name}” (
                 {formatBytes(result.size)}) está pronto para download.
               </Alert>
+              {result.warnings.length > 0 && (
+                <ul className="conversion-warnings" aria-label="Avisos da conversão">
+                  {result.warnings.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              )}
               <div className="convert-actions">
                 <a className="btn btn-primary" href={result.url} download={result.name}>
                   <Icon name="download" />

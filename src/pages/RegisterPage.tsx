@@ -1,11 +1,18 @@
 import { useState, type FormEvent } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
+import { useSession } from '../auth/AuthContext'
+import type { LoginState } from '../auth/returnPath'
+import { useMounted } from '../auth/useMounted'
 import { api } from '../api/endpoints'
 import { errorMessage } from '../api/errors'
 import { NICKNAME_PATTERN } from '../format'
+import { EnrollmentWizard } from '../mfa/EnrollmentWizard'
 import { Alert, Field, SecretBox } from '../components/ui'
 
 export function RegisterPage() {
+  const navigate = useNavigate()
+  const { completeLogin, lockNavigation } = useSession()
+  const mounted = useMounted()
   const [nickname, setNickname] = useState('')
   const [password, setPassword] = useState('')
   const [invite, setInvite] = useState('')
@@ -13,6 +20,7 @@ export function RegisterPage() {
   const [apiError, setApiError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+  const [challenge, setChallenge] = useState<string | null>(null)
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
@@ -34,6 +42,7 @@ export function RegisterPage() {
         password,
         invite_code: invite.trim() || undefined,
       })
+      if (res.status === 'enrollment_required') setChallenge(res.challenge_token ?? null)
       setRecoveryKey(res.recovery_key)
       setPassword('')
     } catch (err) {
@@ -53,11 +62,51 @@ export function RegisterPage() {
           a senha.
         </Alert>
         <SecretBox label="Chave de recuperação" value={recoveryKey} />
-        <p>
-          <Link className="btn btn-primary" to="/login">
-            Ir para o login
-          </Link>
+        {challenge ? (
+          <>
+            <p className="muted">
+              Agora vincule um autenticador à conta. No fim, você receberá códigos de
+              reserva. Eles substituem o autenticador e não redefinem a senha.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setRecoveryKey(null)}
+            >
+              Guardei a chave, continuar
+            </button>
+          </>
+        ) : (
+          <p>
+            <Link className="btn btn-primary" to="/login">
+              Ir para o login
+            </Link>
+          </p>
+        )}
+      </section>
+    )
+  }
+
+  if (challenge) {
+    return (
+      <section className="card card-narrow">
+        <h1>Configure a verificação em duas etapas</h1>
+        <p className="muted">
+          Falta este passo para entrar no Filebox. Se sair agora, continue depois com seu
+          apelido e senha.
         </p>
+        <EnrollmentWizard
+          challengeToken={challenge}
+          cancelLabel="Continuar depois"
+          onActivated={completeLogin}
+          onDone={() => navigate('/documents', { replace: true })}
+          onCancel={() => navigate('/login', { replace: true })}
+          onExpired={(notice) => {
+            if (!mounted.current) return
+            navigate('/login', { replace: true, state: { notice } satisfies LoginState })
+          }}
+          onLockChange={lockNavigation}
+        />
       </section>
     )
   }

@@ -136,6 +136,46 @@ describe('DocumentsPage › conversões', () => {
       await screen.findByText(/Falhou: o arquivo está corrompido/, {}, { timeout: 4000 }),
     ).toBeInTheDocument()
   }, 10000)
+
+  it('converte a aba escolhida do XLSX e mostra o nome final e os avisos', async () => {
+    const xlsx = { ...csv, name: 'vendas.xlsx' }
+    const output = { ...csv, id: queued.id, name: 'vendas - Março.csv' }
+    vi.spyOn(api, 'listDocuments')
+      .mockResolvedValueOnce({ items: [xlsx] })
+      .mockResolvedValue({ items: [output, xlsx] })
+    vi.spyOn(api, 'conversionTargets').mockResolvedValue({ targets: ['csv'] })
+    vi.spyOn(api, 'documentSheets').mockResolvedValue({
+      sheets: [
+        { index: 0, name: 'Janeiro' },
+        { index: 2, name: 'Março' },
+      ],
+      hidden_sheets: 0,
+    })
+    const job: Conversion = { ...queued, target_format: 'csv' }
+    const create = vi.spyOn(api, 'createConversion').mockResolvedValue(job)
+    vi.spyOn(api, 'getConversion').mockResolvedValue({
+      ...job,
+      status: 'succeeded',
+      output_document_id: output.id,
+      warnings: ['formatting_lost', 'formula_cached_values'],
+    })
+    renderPage()
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Converter vendas.xlsx' }),
+    )
+    await userEvent.selectOptions(await screen.findByLabelText('Aba'), 'Março')
+    expect(create).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Converter para CSV' }))
+    expect(create).toHaveBeenCalledExactlyOnceWith(xlsx.id, 'csv', 2)
+
+    expect(
+      await screen.findByText('Concluída: vendas - Março.csv', {}, { timeout: 4000 }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Avisos da conversão' })).toHaveTextContent(
+      /pode estar desatualizado/,
+    )
+  }, 10000)
 })
 
 describe('DocumentsPage › envio', () => {

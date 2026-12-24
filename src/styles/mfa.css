@@ -1,0 +1,121 @@
+/* Verificação em duas etapas: assistente, lembrete e Conta. */
+.mfa-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.mfa-title:focus {
+  outline: none;
+}
+
+.mfa-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 0;
+}
+.mfa-result {
+  margin-top: 16px;
+}
+.mfa-codes + .mfa-actions {
+  margin-bottom: 16px;
+}
+
+.mfa-link {
+  padding: 0;
+  font: inherit;
+  font-size: 14px;
+  color: var(--primary);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.mfa-link:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.mfa-reveal {
+  margin-bottom: 16px;
+}
+
+.mfa-code {
+  margin-bottom: 16px;
+}
+.mfa-code .field {
+  margin-bottom: 8px;
+}
+.mfa-code input {
+  font-family: var(--mono);
+  letter-spacing: 0.08em;
+}
+
+.mfa-qr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin: 16px 0;
+}
+.mfa-qr svg {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+}
+
+.mfa-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  margin: 0 0 16px;
+  font-size: 14px;
+}
+.mfa-qr .mfa-facts {
+  flex: 1;
+  flex-direction: column;
+  min-width: 120px;
+  margin: 0;
+}
+.mfa-facts dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+.mfa-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.mfa-codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px 16px;
+  margin: 16px 0;
+  padding: 16px 16px 16px 40px;
+  font-size: 14px;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.mfa-codes code {
+  font-family: var(--mono);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.mfa-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.mfa-check input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--primary);
+}

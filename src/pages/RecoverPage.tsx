@@ -54,6 +54,10 @@ export function RecoverPage() {
           local seguro: ela é exibida apenas uma vez.
         </Alert>
         <SecretBox label="Nova chave de recuperação" value={newKey} />
+        <p className="muted">
+          Se a verificação em duas etapas estiver ativa, ela continua valendo e o login
+          pedirá o código.
+        </p>
         <p>
           <Link className="btn btn-primary" to="/login">
             Ir para o login
@@ -66,6 +70,10 @@ export function RecoverPage() {
   return (
     <section className="card card-narrow">
       <h1>Recuperar acesso</h1>
+      <p className="muted">
+        Use a chave que o Filebox mostrou no cadastro. Os códigos de reserva do
+        autenticador não redefinem a senha.
+      </p>
       <form onSubmit={onSubmit} noValidate>
         {apiError && <Alert>{apiError}</Alert>}
         <Field

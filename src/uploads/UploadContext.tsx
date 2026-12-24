@@ -81,16 +81,19 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     setNotice(null)
   }, [])
 
-  // Sem login não há envio. O ponto de retomada fica salvo por usuário.
-  useEffect(() => {
-    if (!token) return
-    return () => {
-      controller.current?.abort()
-      current.current?.release()
-      setUpload(null)
-      dismiss()
-    }
-  }, [token, dismiss])
+  const userId = me?.id
+  const signedIn = token !== null
+  const leave = useCallback(() => {
+    controller.current?.abort()
+    current.current?.release()
+    setUpload(null)
+    dismiss()
+  }, [dismiss])
+
+  // Sem login não há envio. O ponto de retomada fica salvo por usuário. Um token
+  // novo da mesma conta não encerra o envio, que no servidor pertence ao usuário.
+  useEffect(() => (signedIn ? leave : undefined), [signedIn, leave])
+  useEffect(() => (userId ? leave : undefined), [userId, leave])
 
   const send = useCallback(
     async (next: DocumentUpload) => {
@@ -127,7 +130,6 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     [changed, dismiss],
   )
 
-  const userId = me?.id
   const idle = !upload
   useEffect(() => {
     if (!userId || !idle) return

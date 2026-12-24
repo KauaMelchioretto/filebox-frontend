@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { dispositionName, request, setUnauthorizedHandler, tokenStore } from './client'
+import {
+  dispositionName,
+  holdUnauthorized,
+  request,
+  setUnauthorizedHandler,
+  tokenStore,
+} from './client'
 import { ApiError, errorMessage } from './errors'
 
 function problem(status: number, body: object, headers: Record<string, string> = {}) {
@@ -87,6 +93,18 @@ describe('api client', () => {
     expect(handler).toHaveBeenCalledOnce()
   })
 
+  it('senha errada numa confirmação não encerra a sessão', async () => {
+    tokenStore.set('valido')
+    const handler = vi.fn()
+    setUnauthorizedHandler(handler)
+    fetchMock.mockResolvedValue(problem(401, { code: 'invalid_credentials' }))
+    await expect(request('/v1/me/password', { method: 'POST' })).rejects.toMatchObject({
+      code: 'invalid_credentials',
+    })
+    expect(tokenStore.get()).toBe('valido')
+    expect(handler).not.toHaveBeenCalled()
+  })
+
   it('ignora o 401 atrasado de um descarte após trocar de conta', async () => {
     const handler = vi.fn()
     setUnauthorizedHandler(handler)
@@ -97,6 +115,62 @@ describe('api client', () => {
     await expect(pending).rejects.toMatchObject({ status: 401 })
     expect(tokenStore.get()).toBe('atual')
     expect(handler).not.toHaveBeenCalled()
+  })
+
+  describe('durante a ativação do autenticador', () => {
+    const CONFIRM = '/v1/auth/mfa/enroll/confirm'
+
+    /** Uma consulta recebe 401 enquanto `confirm` espera a resposta. */
+    function race(confirm: Promise<Response>) {
+      const handler = vi.fn()
+      setUnauthorizedHandler(handler)
+      tokenStore.set('anterior')
+      fetchMock.mockImplementation(async (url, init) => {
+        if (String(url).endsWith(CONFIRM)) return confirm
+        const { Authorization } = init!.headers as Record<string, string>
+        return Authorization === 'Bearer novo'
+          ? Response.json({ ok: 1 })
+          : problem(401, { code: 'unauthorized' })
+      })
+      const activation = holdUnauthorized(async () => {
+        await request(CONFIRM, { method: 'POST' })
+        tokenStore.renew('novo')
+      })
+      return { handler, activation, other: request('/v1/documents') }
+    }
+
+    it('refaz com o token novo a requisição que recebeu 401', async () => {
+      let answer: (res: Response) => void = () => {}
+      const { handler, activation, other } = race(new Promise((r) => (answer = r)))
+      await new Promise((r) => setTimeout(r, 20))
+      expect(tokenStore.get()).toBe('anterior')
+      answer(Response.json({}))
+      await activation
+      await expect(other).resolves.toEqual({ ok: 1 })
+      expect(tokenStore.get()).toBe('novo')
+      expect(handler).not.toHaveBeenCalled()
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+
+    it('encerra a sessão se a ativação não trouxe um token', async () => {
+      const { handler, activation, other } = race(
+        Promise.reject(new TypeError('offline')),
+      )
+      await expect(activation).rejects.toMatchObject({ code: 'network' })
+      await expect(other).rejects.toMatchObject({ status: 401 })
+      expect(tokenStore.get()).toBeNull()
+      expect(handler).toHaveBeenCalledOnce()
+    })
+
+    it('o 401 da própria ativação encerra a sessão sem travar', async () => {
+      const { handler, activation, other } = race(
+        Promise.resolve(problem(401, { code: 'unauthorized' })),
+      )
+      await expect(activation).rejects.toMatchObject({ status: 401 })
+      await expect(other).rejects.toMatchObject({ status: 401 })
+      expect(tokenStore.get()).toBeNull()
+      expect(handler).toHaveBeenCalledOnce()
+    })
   })
 
   it('401 de login (auth=false) não dispara o handler', async () => {

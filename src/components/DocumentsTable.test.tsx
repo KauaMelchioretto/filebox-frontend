@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { DocumentItem } from '../api/types'
+import { ApiError } from '../api/errors'
+import type { DocumentItem, SheetList } from '../api/types'
 import { DocumentsTable } from './DocumentsTable'
 
 const doc: DocumentItem = {
@@ -94,5 +95,94 @@ describe('DocumentsTable', () => {
       />,
     )
     expect(screen.getByRole('button', { name: 'Converter notas.md' })).toBeDisabled()
+  })
+
+  it('mostra a referência do documento e a copia', async () => {
+    const user = userEvent.setup()
+    render(<DocumentsTable items={[doc]} onDownload={vi.fn()} onDelete={vi.fn()} />)
+    expect(screen.getByText(doc.id)).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: 'Copiar referência de relatorio.pdf' }),
+    )
+    expect(await screen.findByRole('button', { name: 'Copiado' })).toBeInTheDocument()
+    expect(await navigator.clipboard.readText()).toBe(doc.id)
+  })
+
+  describe('XLSX para CSV', () => {
+    const xlsx: DocumentItem = { ...doc, name: 'vendas.xlsx' }
+
+    async function open(loadSheets: () => Promise<SheetList>) {
+      const onConvert = vi.fn()
+      render(
+        <DocumentsTable
+          items={[xlsx]}
+          onDownload={vi.fn()}
+          onDelete={vi.fn()}
+          loadTargets={vi.fn().mockResolvedValue({ targets: ['csv'] })}
+          loadSheets={loadSheets}
+          onConvert={onConvert}
+        />,
+      )
+      await userEvent.click(screen.getByRole('button', { name: 'Converter vendas.xlsx' }))
+      return onConvert
+    }
+
+    it('converte direto quando há uma aba visível e informa as ocultas', async () => {
+      const onConvert = await open(async () => ({
+        sheets: [{ index: 1, name: 'Resumo' }],
+        hidden_sheets: 2,
+      }))
+      const convert = await screen.findByRole('button', { name: 'Converter para CSV' })
+      expect(screen.getByText(/só uma aba e perde a formatação/)).toHaveTextContent(
+        '2 abas ocultas ficam de fora.',
+      )
+      expect(screen.queryByLabelText('Aba')).not.toBeInTheDocument()
+      await userEvent.click(convert)
+      expect(onConvert).toHaveBeenCalledExactlyOnceWith(xlsx, 'csv', 1)
+    })
+
+    it('exige a escolha quando há várias abas', async () => {
+      const onConvert = await open(async () => ({
+        sheets: [
+          { index: 0, name: 'Janeiro' },
+          { index: 2, name: 'Março' },
+        ],
+        hidden_sheets: 1,
+      }))
+      const select = await screen.findByLabelText('Aba')
+      const convert = screen.getByRole('button', { name: 'Converter para CSV' })
+      expect(convert).toBeDisabled()
+      await userEvent.selectOptions(select, 'Março')
+      await userEvent.click(convert)
+      expect(onConvert).toHaveBeenCalledExactlyOnceWith(xlsx, 'csv', 2)
+    })
+
+    it('aceita a aba de posição zero', async () => {
+      const onConvert = await open(async () => ({
+        sheets: [
+          { index: 0, name: 'Janeiro' },
+          { index: 1, name: 'Fevereiro' },
+        ],
+        hidden_sheets: 0,
+      }))
+      await userEvent.selectOptions(await screen.findByLabelText('Aba'), 'Janeiro')
+      await userEvent.click(screen.getByRole('button', { name: 'Converter para CSV' }))
+      expect(onConvert).toHaveBeenCalledExactlyOnceWith(xlsx, 'csv', 0)
+    })
+
+    it('não oferece a conversão quando só há abas ocultas', async () => {
+      await open(async () => ({ sheets: [], hidden_sheets: 2 }))
+      expect(await screen.findByText(/não tem aba visível/)).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Converter para CSV' }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('explica por que não conseguiu ler as abas', async () => {
+      await open(() =>
+        Promise.reject(new ApiError({ status: 422, code: 'password_protected' })),
+      )
+      expect(await screen.findByText(/protegida por senha/)).toBeInTheDocument()
+    })
   })
 })

@@ -1,0 +1,159 @@
+/* Gestão de contas e escolha de aba na conversão. */
+
+.reference {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.reference small {
+  font-size: inherit;
+}
+.reference code {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.reference-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.reference-copy:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.name-cell > small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-2);
+}
+
+/* ---------- Escolha da aba ---------- */
+
+.sheet-field .hint {
+  margin-top: 8px;
+}
+.actions .sheet-field {
+  max-width: 280px;
+  margin: 0 0 8px auto;
+  text-align: left;
+  white-space: normal;
+}
+.actions .sheet-field .hint {
+  margin-top: 4px;
+}
+.sheet-retry {
+  margin-bottom: 16px;
+}
+.conversion-warnings {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.convert-result .conversion-warnings {
+  margin: 0 0 16px;
+}
+
+/* ---------- Contas ---------- */
+
+abbr[title] {
+  text-decoration: none;
+}
+.status-deleting {
+  color: var(--warning);
+}
+.status-deleting::before {
+  background: var(--warning);
+}
+.user-back {
+  margin: -8px 0 12px -12px;
+}
+.user-detail h2 {
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+.user-detail h2:focus,
+.user-detail h3:focus,
+#users-title:focus {
+  outline: none;
+}
+.user-detail h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.user-block {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+.blocked {
+  font-size: 14px;
+  color: var(--warning);
+}
+.danger-zone {
+  padding: 20px;
+  background: var(--danger-bg);
+  border: 1px solid color-mix(in srgb, var(--danger) 25%, transparent);
+  border-radius: var(--radius-sm);
+}
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px 24px;
+  margin: 0;
+}
+.facts-wide {
+  grid-column: 1 / -1;
+}
+.facts dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.facts dd code {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.dialog .facts {
+  margin-bottom: 12px;
+}
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .doc-table td:has(.quota-form) {
+    grid-column: 1 / -1;
+  }
+  .doc-table .actions:has(.sheet-field) {
+    flex-wrap: wrap;
+  }
+  .doc-table .actions .sheet-field {
+    flex: 1 0 100%;
+    max-width: none;
+    margin: 0;
+  }
+}

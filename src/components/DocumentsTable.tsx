@@ -1,7 +1,19 @@
 import { useState } from 'react'
-import { converterNotConfiguredMessage, errorMessage } from '../api/errors'
-import type { ConversionTarget, ConversionTargets, DocumentItem } from '../api/types'
-import { isConvertible, targetLabel } from '../conversions'
+import { converterNotConfiguredMessage } from '../api/errors'
+import type {
+  ConversionTarget,
+  ConversionTargets,
+  DocumentItem,
+  SheetList,
+} from '../api/types'
+import {
+  conversionError,
+  failureMessage,
+  isConvertible,
+  sourceFormat,
+  targetLabel,
+} from '../conversions'
+import { SheetField } from '../conversionsSheetField'
 import { compressionPercent, formatBytes, formatDate } from '../format'
 import { Icon } from './icons'
 
@@ -12,7 +24,9 @@ interface Props {
   onDelete: (doc: DocumentItem) => void
   /** Destinos aceitos pelo backend; sem ele a ação Converter não aparece. */
   loadTargets?: (doc: DocumentItem) => Promise<ConversionTargets>
-  onConvert?: (doc: DocumentItem, target: ConversionTarget) => void
+  /** Abas de um XLSX, consultadas antes de converter para CSV. */
+  loadSheets?: (doc: DocumentItem) => Promise<SheetList>
+  onConvert?: (doc: DocumentItem, target: ConversionTarget, sheet?: number) => void
   /** Documentos com conversão em andamento. */
   convertingIds?: ReadonlySet<string>
 }
@@ -20,7 +34,60 @@ interface Props {
 interface Picking {
   id: string
   targets: ConversionTarget[] | null
+  /** Só em XLSX → CSV. */
+  sheets: SheetList | null
+  sheet: number | null
   error: string | null
+}
+
+/** Id do documento com botão de copiar: o mesmo para o titular e para a administração. */
+export function Reference({
+  id,
+  label,
+  caption,
+}: {
+  id: string
+  /** Nome acessível do botão. */
+  label: string
+  caption?: string
+}) {
+  const [copied, setCopied] = useState(false)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(id)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setCopied(false)
+    }
+  }
+  const button = (
+    <button
+      type="button"
+      className="reference-copy"
+      aria-label={copied ? 'Copiado' : label}
+      title={copied ? 'Copiado' : 'Copiar'}
+      onClick={copy}
+    >
+      <Icon name={copied ? 'check' : 'copy'} size={14} />
+    </button>
+  )
+  return (
+    <div className="reference">
+      {caption && (
+        <>
+          <small>{caption}</small>
+          {button}
+        </>
+      )}
+      <code>{id}</code>
+      {!caption && button}
+    </div>
+  )
+}
+
+function picksSheet(doc: DocumentItem, targets: ConversionTarget[]): boolean {
+  return sourceFormat(doc.name) === 'xlsx' && targets.includes('csv')
 }
 
 export function DocumentsTable({
@@ -29,6 +96,7 @@ export function DocumentsTable({
   onDownload,
   onDelete,
   loadTargets,
+  loadSheets,
   onConvert,
   convertingIds,
 }: Props) {
@@ -39,7 +107,16 @@ export function DocumentsTable({
   async function startPicking(doc: DocumentItem) {
     if (!loadTargets) return
     setConfirming(null)
-    setPicking({ id: doc.id, targets: null, error: null })
+    const opened: Picking = {
+      id: doc.id,
+      targets: null,
+      sheets: null,
+      sheet: null,
+      error: null,
+    }
+    const settle = (result: Partial<Picking>) =>
+      setPicking((p) => (p === opened ? { ...opened, ...result } : p))
+    setPicking(opened)
     try {
       const { targets, unavailable_reason } = await loadTargets(doc)
       let error = null
@@ -48,11 +125,18 @@ export function DocumentsTable({
       } else if (!targets.length) {
         error = 'Conversão indisponível para este arquivo.'
       }
-      setPicking((p) => (p?.id === doc.id ? { id: doc.id, targets, error } : p))
+      if (error || !loadSheets || !picksSheet(doc, targets)) {
+        settle({ targets, error })
+        return
+      }
+      const sheets = await loadSheets(doc)
+      if (!sheets.sheets.length) {
+        error = `Não foi possível converter: ${failureMessage('no_visible_sheet')}.`
+      }
+      const only = sheets.sheets.length === 1 ? sheets.sheets[0] : undefined
+      settle({ targets, sheets, sheet: only?.index ?? null, error })
     } catch (err) {
-      setPicking((p) =>
-        p?.id === doc.id ? { id: doc.id, targets: [], error: errorMessage(err) } : p,
-      )
+      settle({ targets: [], error: conversionError(err) })
     }
   }
 
@@ -89,8 +173,15 @@ export function DocumentsTable({
         <tbody>
           {items.map((d) => (
             <tr key={d.id}>
-              <th scope="row" className="name-cell">
-                <span title={d.name}>{d.name}</span>
+              <th scope="row" className="name-cell" aria-labelledby={`doc-${d.id}`}>
+                <span id={`doc-${d.id}`} title={d.name}>
+                  {d.name}
+                </span>
+                <Reference
+                  id={d.id}
+                  label={`Copiar referência de ${d.name}`}
+                  caption="Referência"
+                />
               </th>
               <td className="num" data-label="Tamanho">
                 {formatBytes(d.size)}
@@ -106,25 +197,46 @@ export function DocumentsTable({
                 {picking?.id === d.id ? (
                   <>
                     {picking.targets === null ? (
-                      <span className="muted">Verificando formatos…</span>
+                      <span className="muted" role="status">
+                        Verificando formatos…
+                      </span>
                     ) : picking.error ? (
                       <span className="muted" role="status">
                         {picking.error}
                       </span>
                     ) : (
-                      picking.targets.map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          onClick={() => {
-                            setPicking(null)
-                            onConvert?.(d, t)
-                          }}
-                        >
-                          Converter para {targetLabel(t)}
-                        </button>
-                      ))
+                      <>
+                        {picking.sheets && (
+                          <SheetField
+                            list={picking.sheets}
+                            value={picking.sheet}
+                            onChange={(sheet) =>
+                              setPicking((p) => (p ? { ...p, sheet } : p))
+                            }
+                          />
+                        )}
+                        {picking.targets.map((t) => {
+                          const sheet =
+                            t === 'csv' && picking.sheets ? picking.sheet : null
+                          return (
+                            <button
+                              key={t}
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={
+                                t === 'csv' && picking.sheets !== null && sheet === null
+                              }
+                              onClick={() => {
+                                setPicking(null)
+                                if (sheet === null) onConvert?.(d, t)
+                                else onConvert?.(d, t, sheet)
+                              }}
+                            >
+                              Converter para {targetLabel(t)}
+                            </button>
+                          )
+                        })}
+                      </>
                     )}
                     <button
                       type="button"
