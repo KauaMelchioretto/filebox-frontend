@@ -20,7 +20,8 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
   onUnauthorized = handler
 }
 
-function handleUnauthorized() {
+function handleUnauthorized(token: string | null) {
+  if (token !== tokenStore.get()) return
   tokenStore.clear()
   onUnauthorized?.()
 }
@@ -44,10 +45,8 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     Accept: 'application/json, application/problem+json',
   }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
-  if (auth) {
-    const token = tokenStore.get()
-    if (token) headers.Authorization = `Bearer ${token}`
-  }
+  const token = auth ? tokenStore.get() : null
+  if (token) headers.Authorization = `Bearer ${token}`
 
   let res: Response
   try {
@@ -70,7 +69,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
       payload = undefined
     }
     const err = problemFrom(payload, res.status, parseRetryAfter(res))
-    if (res.status === 401 && auth) handleUnauthorized()
+    if (res.status === 401 && auth) handleUnauthorized(token)
     throw err
   }
 
@@ -120,7 +119,7 @@ export function putChunk<T>(
         return
       }
       const retry = Number(xhr.getResponseHeader('Retry-After'))
-      if (xhr.status === 401) handleUnauthorized()
+      if (xhr.status === 401) handleUnauthorized(token)
       reject(problemFrom(payload, xhr.status, retry > 0 ? retry : undefined))
     }
     signal.addEventListener('abort', abort, { once: true })
@@ -199,7 +198,7 @@ export function convertFile(
         payload = undefined
       }
       const retry = Number(xhr.getResponseHeader('Retry-After'))
-      if (xhr.status === 401) handleUnauthorized()
+      if (xhr.status === 401) handleUnauthorized(token)
       reject(
         problemFrom(
           payload,

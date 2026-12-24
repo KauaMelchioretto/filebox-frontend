@@ -1,7 +1,7 @@
 import { File as NodeFile } from 'node:buffer'
 import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AuthContext, AuthProvider, useAuth, type AuthValue } from '../auth/AuthContext'
 import { apiBase, tokenStore } from '../api/client'
@@ -484,6 +484,37 @@ describe('DocumentsPage › envio', () => {
       expect(screen.queryByText(text)).not.toBeInTheDocument()
       expect(sessionStorage.length).toBe(0)
       expect(calls).toEqual(['GET /abc'])
+    })
+
+    it('ignora o perfil atrasado do descarte após trocar de conta', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      interrupt()
+      let refresh = false
+      let finish: ((res: Response) => void) | undefined
+      const calls = serve({
+        ...auth(() => me),
+        'GET /v1/me': () => {
+          if (tokenStore.get() === 't2') return Response.json({ ...me, id: 'u2' })
+          if (refresh) return new Promise<Response>((resolve) => (finish = resolve))
+          return Response.json(me)
+        },
+        'GET /abc': () => Response.json(session),
+        'DELETE /abc': () => new Response(null, { status: 204 }),
+      })
+      renderApp()
+      await screen.findByText(text)
+      refresh = true
+      await click('Descartar')
+      await waitFor(() => expect(finish).toBeDefined())
+      // Outro envio da primeira conta fica salvo na aba.
+      interrupt({ id: 'outro' })
+      await click('Sair')
+      await userEvent.click(await screen.findByRole('button', { name: 'Entrar' }))
+      await screen.findByRole('combobox')
+      await waitFor(() => expect(calls.at(-1)).toBe('GET /v1/me'))
+      await act(async () => finish!(Response.json(me)))
+      expect(calls).not.toContain('GET /outro')
+      expect(screen.queryByText(text)).not.toBeInTheDocument()
     })
 
     it('não mostra o envio de outro usuário', async () => {

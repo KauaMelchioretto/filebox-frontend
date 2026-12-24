@@ -87,6 +87,18 @@ describe('api client', () => {
     expect(handler).toHaveBeenCalledOnce()
   })
 
+  it('ignora o 401 atrasado de um descarte após trocar de conta', async () => {
+    const handler = vi.fn()
+    setUnauthorizedHandler(handler)
+    tokenStore.set('anterior')
+    fetchMock.mockResolvedValue(problem(401, { code: 'unauthorized' }))
+    const pending = request('/v1/uploads/abc', { method: 'DELETE' })
+    tokenStore.set('atual')
+    await expect(pending).rejects.toMatchObject({ status: 401 })
+    expect(tokenStore.get()).toBe('atual')
+    expect(handler).not.toHaveBeenCalled()
+  })
+
   it('401 de login (auth=false) não dispara o handler', async () => {
     const handler = vi.fn()
     setUnauthorizedHandler(handler)
