@@ -4,7 +4,7 @@ const TOTP_LENGTH = 6
 const BACKUP_LENGTH = 16
 
 /** Estado do campo de código: seis dígitos do autenticador ou um código de reserva. */
-export function useSecondFactor() {
+export function useSecondFactor(onToggle?: () => void) {
   const id = useId()
   const [code, setCode] = useState('')
   const [backup, setBackup] = useState(false)
@@ -31,6 +31,7 @@ export function useSecondFactor() {
       )
     },
     toggle() {
+      onToggle?.()
       setBackup(!backup)
       setCode('')
       setError(null)

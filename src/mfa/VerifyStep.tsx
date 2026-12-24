@@ -20,8 +20,8 @@ export function VerifyStep({
   onExpired: () => void
   onBack: () => void
 }) {
-  const factor = useSecondFactor()
   const [error, setError] = useState<string | null>(null)
+  const factor = useSecondFactor(() => setError(null))
   const [busy, setBusy] = useState(false)
   useExpiry(challenge.expires_in, busy, onExpired)
 

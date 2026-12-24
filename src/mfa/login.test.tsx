@@ -143,6 +143,8 @@ describe('login', () => {
       expect(await codeField()).toHaveFocus()
       expect(server.to(VERIFY)).toHaveLength(i + 1)
     }
+    await click('Usar código de reserva')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(tokenStore.get()).toBeNull()
   })
 
