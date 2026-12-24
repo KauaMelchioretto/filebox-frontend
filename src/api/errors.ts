@@ -46,6 +46,27 @@ const MESSAGES: Record<string, string> = {
     'Este arquivo não pode ser convertido para o formato escolhido.',
   converter_not_configured: converterNotConfiguredMessage,
   conversion_queue_full: 'A fila de conversões está cheia. Aguarde e tente de novo.',
+  account_inactive: 'Esta conta está inativa. Fale com o administrador.',
+  account_deleting: 'Esta conta está sendo excluída.',
+  invalid_code: 'Código inválido ou já utilizado. Confira e tente de novo.',
+  mfa_code_required: 'Informe o código do autenticador ou um código de reserva.',
+  challenge_expired: 'O tempo desta etapa acabou. Comece de novo.',
+  mfa_unavailable:
+    'A verificação em duas etapas está indisponível no servidor. Tente mais tarde.',
+  enrollment_unavailable:
+    'A configuração da verificação em duas etapas está pausada. Tente mais tarde.',
+  mfa_already_enabled: 'A verificação em duas etapas já está ativa nesta conta.',
+  mfa_not_enabled: 'A verificação em duas etapas não está ativa nesta conta.',
+  mfa_required_by_policy:
+    'Esta conta precisa manter a verificação em duas etapas. Você pode trocar o autenticador.',
+  mfa_enrollment_required:
+    'Configure a verificação em duas etapas para usar a administração.',
+  reauthentication_required: 'Confirme sua senha para continuar.',
+  self_operation: 'Você não pode fazer isso com a sua própria conta.',
+  last_admin: 'É preciso manter pelo menos um administrador ativo.',
+  admin_managed_by_environment:
+    'Este administrador é definido na configuração do servidor. Remova-o de lá e reinicie o serviço antes de continuar.',
+  confirmation_mismatch: 'O apelido digitado não confere com o da conta.',
   not_ready: 'Servidor indisponível no momento. Tente novamente em instantes.',
   internal: 'Erro interno do servidor. Tente novamente mais tarde.',
   network: 'Não foi possível conectar ao servidor.',

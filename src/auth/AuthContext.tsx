@@ -57,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (nickname: string, password: string) => {
     const t = await api.login({ nickname, password })
+    if (!('access_token' in t)) throw new Error('Etapa de verificação pendente.')
     setLoadFailed(false)
     tokenStore.set(t.access_token)
     setToken(t.access_token)

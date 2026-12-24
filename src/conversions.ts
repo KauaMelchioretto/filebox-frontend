@@ -16,6 +16,7 @@ const TARGET_LABEL: Record<ConversionTarget, string> = {
   png: 'PNG',
   jpeg: 'JPEG',
   xlsx: 'XLSX',
+  csv: 'CSV',
   pdf: 'PDF',
   md: 'Markdown',
   html: 'HTML',

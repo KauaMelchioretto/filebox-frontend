@@ -87,6 +87,18 @@ describe('api client', () => {
     expect(handler).toHaveBeenCalledOnce()
   })
 
+  it('senha errada numa confirmação não encerra a sessão', async () => {
+    tokenStore.set('valido')
+    const handler = vi.fn()
+    setUnauthorizedHandler(handler)
+    fetchMock.mockResolvedValue(problem(401, { code: 'invalid_credentials' }))
+    await expect(request('/v1/me/password', { method: 'POST' })).rejects.toMatchObject({
+      code: 'invalid_credentials',
+    })
+    expect(tokenStore.get()).toBe('valido')
+    expect(handler).not.toHaveBeenCalled()
+  })
+
   it('ignora o 401 atrasado de um descarte após trocar de conta', async () => {
     const handler = vi.fn()
     setUnauthorizedHandler(handler)

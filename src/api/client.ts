@@ -1,4 +1,5 @@
 import { ApiError, problemFrom } from './errors'
+import type { ConversionWarning } from './types'
 
 const TOKEN_KEY = 'filebox.token'
 
@@ -29,6 +30,8 @@ function handleUnauthorized(token: string | null) {
 export interface RequestOptions {
   method?: string
   body?: unknown
+  /** Corpo binário, no lugar de `body`. */
+  file?: Blob
   /** Envia o token Bearer e trata 401 como sessão expirada. Padrão: true. */
   auth?: boolean
   signal?: AbortSignal
@@ -40,11 +43,12 @@ function parseRetryAfter(res: Pick<Response, 'headers'>): number | undefined {
 }
 
 export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, auth = true, signal } = opts
+  const { method = 'GET', body, file, auth = true, signal } = opts
   const headers: Record<string, string> = {
     Accept: 'application/json, application/problem+json',
   }
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (file) headers['Content-Type'] = 'application/octet-stream'
+  else if (body !== undefined) headers['Content-Type'] = 'application/json'
   const token = auth ? tokenStore.get() : null
   if (token) headers.Authorization = `Bearer ${token}`
 
@@ -53,7 +57,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     res = await fetch(`${apiBase()}${path}`, {
       method,
       headers,
-      body: JSON.stringify(body),
+      body: file ?? JSON.stringify(body),
       signal,
     })
   } catch (e) {
@@ -69,7 +73,10 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
       payload = undefined
     }
     const err = problemFrom(payload, res.status, parseRetryAfter(res))
-    if (res.status === 401 && auth) handleUnauthorized(token)
+    // Senha errada numa confirmação também é 401, mas não encerra a sessão.
+    if (res.status === 401 && auth && err.code !== 'invalid_credentials') {
+      handleUnauthorized(token)
+    }
     throw err
   }
 
@@ -129,8 +136,14 @@ export function putChunk<T>(
 
 export type ConvertPhase = 'upload' | 'convert' | 'download'
 
+export interface ConvertedFile {
+  blob: Blob
+  name: string | null
+  warnings?: ConversionWarning[]
+}
+
 export interface ConvertHandle {
-  promise: Promise<{ blob: Blob; name: string | null }>
+  promise: Promise<ConvertedFile>
   abort: () => void
 }
 
@@ -156,10 +169,12 @@ export function convertFile(
   file: File,
   target: string,
   onProgress: (phase: ConvertPhase, fraction: number | null) => void,
+  sheet?: number,
 ): ConvertHandle {
   const xhr = new XMLHttpRequest()
-  const promise = new Promise<{ blob: Blob; name: string | null }>((resolve, reject) => {
-    const q = `name=${encodeURIComponent(file.name)}&target=${encodeURIComponent(target)}`
+  const promise = new Promise<ConvertedFile>((resolve, reject) => {
+    let q = `name=${encodeURIComponent(file.name)}&target=${encodeURIComponent(target)}`
+    if (sheet !== undefined) q += `&sheet=${sheet}`
     xhr.open('POST', `${apiBase()}/v1/convert?${q}`)
     xhr.responseType = 'blob'
     const token = tokenStore.get()
@@ -188,6 +203,10 @@ export function convertFile(
         resolve({
           blob: body,
           name: dispositionName(xhr.getResponseHeader('Content-Disposition')),
+          warnings: (xhr.getResponseHeader('X-Conversion-Warnings') ?? '')
+            .split(',')
+            .map((w) => w.trim())
+            .filter(Boolean) as ConversionWarning[],
         })
         return
       }
