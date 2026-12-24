@@ -1,7 +1,7 @@
 # Filebox Frontend
 
 Cliente web do **Filebox**, armazenamento pessoal de documentos comprimidos e criptografados.
-Construído com React, TypeScript (strict) e Vite. O contrato da API (OpenAPI 0.3.0) fica em
+Construído com React, TypeScript (strict) e Vite. O contrato da API (OpenAPI 0.5.0) fica em
 `filebox-backend/api/openapi.yaml`.
 
 ## Funcionalidades
@@ -10,8 +10,10 @@ Construído com React, TypeScript (strict) e Vite. O contrato da API (OpenAPI 0.
 - Recuperação de acesso com a chave de recuperação.
 - Documentos: listagem, cota, envio retomável com compactação local e progresso, aviso de
   deduplicação, download via ticket e exclusão com confirmação.
-- Conta: troca de senha e geração de nova chave de recuperação.
-- Administração (somente `role == admin`): convites (criar, listar, revogar) e usuários (cota de documentos).
+- Conta: troca de senha, geração de nova chave de recuperação e verificação em duas etapas.
+- Conversão de arquivos, avulsa ou a partir de um documento, com escolha da aba ao gerar CSV de um XLSX.
+- Administração (somente `role == admin`): convites (criar, listar, revogar) e usuários (cota, inativar,
+  excluir documento e excluir conta).
 
 O token de acesso fica em `sessionStorage` (nunca em `localStorage`); respostas `401` redirecionam para `/login`.
 
@@ -57,6 +59,36 @@ Só transmite as partes pendentes. A retomada depende de uma sessão ativa no ba
 (até 30 minutos de inatividade e sem reiniciar o servidor). Se a sessão já tiver
 expirado, o envio recomeça do início. Após um novo login, a retomada continua valendo.
 **Cancelar** descarta o progresso local e solicita a exclusão da sessão no servidor.
+
+## Verificação em duas etapas (2FA)
+
+O servidor decide quando pedir ou oferecer o 2FA; nada disso é configurado no frontend. Conforme a
+resposta do login, o site abre a sessão, pede o código ou abre a configuração obrigatória. O QR é
+gerado no navegador. Senha, chave, códigos e desafio ficam só em memória: recarregar a página no meio
+do processo volta à etapa da senha.
+
+São dois segredos diferentes, e vale guardar ambos fora do celular:
+
+| Segredo                             | Serve para                                         | Não serve para  |
+| ----------------------------------- | -------------------------------------------------- | --------------- |
+| **Chave de recuperação do Filebox** | Trocar a senha esquecida sem perder os documentos  | Dispensar o 2FA |
+| **Códigos de reserva** (dez)        | Entrar uma vez cada, sem o aplicativo autenticador | Trocar a senha  |
+
+Quem perde o aparelho entra com um código de reserva e configura o novo em **Conta**. Sem o aparelho e
+sem reservas não há como recuperar o acesso, nem pelo administrador.
+
+## XLSX para CSV
+
+O CSV leva uma aba visível, sem a formatação. O valor das fórmulas é o último salvo na planilha. Textos
+que um programa de planilhas poderia executar (iniciados por `=`, `+`, `-` ou `@`) recebem um apóstrofo
+na frente. As regras completas estão no README do backend, em **XLSX para CSV**.
+
+## Versões do backend
+
+Publique primeiro o backend e depois este site. O 2FA, a gestão de contas e o XLSX para CSV exigem o
+backend v0.5. A liberação do 2FA por fases, a chave do servidor, o backup e a reversão estão em
+`docs/OPERACAO.md`, no repositório do backend. Depois que alguém ativar o 2FA, não publique de novo uma
+versão do site anterior a ele: ela não sabe pedir o código, e essas contas não conseguiriam entrar.
 
 ## Scripts
 
