@@ -71,7 +71,10 @@ export function serve(routes: Record<string, Reply>) {
     calls.push(call)
     const reply = all[call.route]
     if (!reply) throw new Error(`rota não simulada: ${call.route}`)
-    return reply(call)
+    const res = await reply(call)
+    // Como no navegador, um pedido abortado não entrega a resposta.
+    init.signal?.throwIfAborted()
+    return res
   })
   return {
     calls,

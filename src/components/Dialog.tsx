@@ -43,7 +43,8 @@ export function Dialog({
     initial.focus()
 
     function onKeyDown(e: KeyboardEvent) {
-      if (!node) return
+      // Outro diálogo aberto por cima deixa este inerte.
+      if (!node || layer?.inert) return
       if (e.key === 'Escape' && close.current) {
         e.preventDefault()
         close.current()
@@ -59,17 +60,19 @@ export function Dialog({
         return
       }
       const active = document.activeElement
-      if (e.shiftKey && (active === first || active === node)) {
+      const outside = !node.contains(active)
+      if (e.shiftKey && (active === first || active === node || outside)) {
         e.preventDefault()
         last.focus()
-      } else if (!e.shiftKey && (active === last || !node.contains(active))) {
+      } else if (!e.shiftKey && (active === last || outside)) {
         e.preventDefault()
         first.focus()
       }
     }
-    node.addEventListener('keydown', onKeyDown)
+    // Um clique no fundo tira o foco do painel, e o Esc precisa continuar valendo.
+    document.addEventListener('keydown', onKeyDown)
     return () => {
-      node.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('keydown', onKeyDown)
       background.forEach((el) => (el.inert = false))
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus()
     }

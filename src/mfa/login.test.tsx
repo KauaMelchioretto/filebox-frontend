@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { tokenStore } from '../api/client'
 import {
@@ -49,6 +49,13 @@ async function signIn() {
   await user.type(await screen.findByLabelText('Apelido'), 'maria')
   await user.type(screen.getByLabelText('Senha'), 'senha-segura')
   await user.click(screen.getByRole('button', { name: 'Entrar' }))
+}
+
+/** Com os códigos na tela, não há por onde sair sem guardá-los. */
+function expectLocked() {
+  expect(screen.getByRole('banner')).toHaveAttribute('inert')
+  expect(screen.queryByRole('link', { name: 'Documentos' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Sair' })).not.toBeInTheDocument()
 }
 
 /** Nada além do token final pode sobrar no navegador. */
@@ -198,6 +205,41 @@ describe('login', () => {
     await waitFor(() => expect(route()).toBe('/account'))
   })
 
+  it('sair no aviso do código de reserva volta ao formulário de login', async () => {
+    serve({
+      [LOGIN]: () => challenge('mfa_required'),
+      [VERIFY]: () => verified({ recovery_code_used: true, recovery_codes_remaining: 4 }),
+      'GET /v1/me': me,
+    })
+    renderApp('/login')
+    await signIn()
+    await user.type(await codeField(), '123456')
+    await click('Verificar')
+    await screen.findByText(/Restam 4 códigos de reserva/)
+    await click('Sair')
+    expect(await screen.findByLabelText('Senha')).toBeInTheDocument()
+    expect(screen.getByLabelText('Apelido')).toHaveValue('')
+    expect(screen.queryByText(/Restam 4 códigos/)).not.toBeInTheDocument()
+  })
+
+  it.each(['mfa_required', 'enrollment_required'] as const)(
+    'ignora a resposta %s que chega depois de sair da tela',
+    async (status) => {
+      let answer: (res: Response) => void = () => {}
+      serve({ [LOGIN]: () => new Promise<Response>((resolve) => (answer = resolve)) })
+      renderApp('/login')
+      await signIn()
+      await user.click(screen.getByRole('link', { name: 'Esqueci minha senha' }))
+      await user.type(await screen.findByLabelText('Apelido'), 'maria')
+      await act(async () => {
+        answer(challenge(status))
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      expect(route()).toBe('/recover')
+      expect(screen.getByLabelText('Apelido')).toHaveValue('maria')
+    },
+  )
+
   it('sair não manda o próximo login para a rota anterior', async () => {
     tokenStore.set('t')
     serve({ 'GET /v1/me': me, [LOGIN]: () => Response.json({ access_token: 't2' }) })
@@ -254,6 +296,44 @@ describe('configuração obrigatória', () => {
     await waitFor(() => expect(route()).toBe('/account'))
     expect(tokenStore.get()).toBe('final')
     expect(server.to(VERIFY)).toHaveLength(0)
+  })
+
+  it('trava o menu até os códigos serem guardados', async () => {
+    let answer: (res: Response) => void = () => {}
+    serve({
+      [LOGIN]: () => challenge('enrollment_required'),
+      [START]: () => Response.json(enrollment),
+      [CONFIRM]: () => new Promise<Response>((resolve) => (answer = resolve)),
+      'GET /v1/me': me,
+    })
+    renderApp('/login')
+    await signIn()
+    await user.type(await reachScan(), '123456')
+    const header = screen.getByRole('banner')
+    expect(header).not.toHaveAttribute('inert')
+    await click('Ativar')
+    expect(header).toHaveAttribute('inert')
+    answer(activated())
+    await screen.findByRole('list', { name: 'Códigos de reserva' })
+    expectLocked()
+    await user.click(screen.getByRole('checkbox'))
+    await click('Concluir')
+    expect(await screen.findByRole('link', { name: 'Documentos' })).toBeInTheDocument()
+    expect(header).not.toHaveAttribute('inert')
+  })
+
+  it('destrava o menu quando a ativação falha', async () => {
+    serve({
+      [LOGIN]: () => challenge('enrollment_required'),
+      [START]: () => Response.json(enrollment),
+      [CONFIRM]: () => problem(422, 'invalid_code'),
+    })
+    renderApp('/login')
+    await signIn()
+    await user.type(await reachScan(), '123456')
+    await click('Ativar')
+    await screen.findByText(/Código inválido/)
+    expect(screen.getByRole('banner')).not.toHaveAttribute('inert')
   })
 
   it('baixa os códigos em .txt', async () => {
@@ -423,6 +503,49 @@ describe('cadastro', () => {
     await click('Concluir')
     await waitFor(() => expect(route()).toBe('/documents'))
     expect(server.to('POST /v1/auth/register')).toHaveLength(1)
+  })
+
+  const enrolling = () =>
+    registered({
+      status: 'enrollment_required',
+      challenge_token: 'desafio-1',
+      expires_in: 600,
+    })
+
+  it('trava o menu até os códigos serem guardados', async () => {
+    serve({
+      'POST /v1/auth/register': enrolling,
+      [START]: () => Response.json(enrollment),
+      [CONFIRM]: activated,
+      'GET /v1/me': me,
+    })
+    renderApp('/register')
+    await register()
+    await click('Guardei a chave, continuar')
+    await click('Mostrar QR code')
+    await user.type(await codeField(), '123456')
+    await click('Ativar')
+    await screen.findByRole('list', { name: 'Códigos de reserva' })
+    expectLocked()
+  })
+
+  it('ignora o desafio vencido que chega depois de sair da tela', async () => {
+    let answer: (res: Response) => void = () => {}
+    serve({
+      'POST /v1/auth/register': enrolling,
+      [START]: () => new Promise<Response>((resolve) => (answer = resolve)),
+    })
+    renderApp('/register')
+    await register()
+    await click('Guardei a chave, continuar')
+    await click('Mostrar QR code')
+    await user.click(screen.getByRole('link', { name: 'Entrar' }))
+    await user.click(await screen.findByRole('link', { name: 'Esqueci minha senha' }))
+    await act(async () => {
+      answer(problem(410, 'challenge_expired'))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(route()).toBe('/recover')
   })
 
   it('mantém o fluxo anterior quando o 2FA não é exigido (T14)', async () => {

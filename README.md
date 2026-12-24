@@ -48,7 +48,8 @@ Cada parte respeita o limite informado pela API e leva o SHA-256 dos bytes trans
 A finalização envia o SHA-256 do arquivo original para validação antes da gravação.
 A conversão avulsa continua usando o envio direto para `/v1/convert`.
 
-O envio continua ao trocar de tela dentro do Filebox. Fechar ou recarregar a aba o interrompe.
+O envio continua ao trocar de tela dentro do Filebox e ao ativar ou trocar o autenticador, que
+renova a sessão da mesma conta. Sair, trocar de conta, fechar ou recarregar a aba o interrompe.
 Use **Pausar** e **Retomar** durante o envio ou **Retomar** após uma falha de rede.
 Após recarregar a página, a tela Documentos avisa quais envios foram interrompidos.
 Selecione novamente o mesmo arquivo, na mesma aba e conta, para continuar, ou use
@@ -66,6 +67,13 @@ O servidor decide quando pedir ou oferecer o 2FA; nada disso é configurado no f
 resposta do login, o site abre a sessão, pede o código ou abre a configuração obrigatória. O QR é
 gerado no navegador. Senha, chave, códigos e desafio ficam só em memória: recarregar a página no meio
 do processo volta à etapa da senha.
+
+Ativar ou trocar o autenticador encerra as sessões da conta e abre outra nesta aba. As requisições
+recusadas com `401` nesse intervalo são refeitas com o token novo. Na configuração obrigatória, o menu
+fica travado até a pessoa confirmar que guardou os códigos de reserva.
+
+Se a resposta da ativação se perder, ela pode ter valido: não apague a entrada do autenticador. Entre de
+novo com a senha e, se o site pedir, o código. Depois gere novos códigos de reserva em **Conta**.
 
 São dois segredos diferentes, e vale guardar ambos fora do celular:
 

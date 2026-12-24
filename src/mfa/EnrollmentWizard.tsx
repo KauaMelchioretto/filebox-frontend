@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
+import { holdUnauthorized } from '../api/client'
 import { api } from '../api/endpoints'
 import { ApiError, errorMessage } from '../api/errors'
 import type { MfaEnrollment } from '../api/types'
@@ -13,6 +14,11 @@ import { useSecondFactor } from './useSecondFactor'
 
 const EXPIRED =
   'O tempo acabou ou houve erros demais. Gere outro QR code e apague a entrada anterior do autenticador.'
+
+const UNCERTAIN =
+  'A ativação pode ter sido concluída. Não apague a entrada do autenticador. ' +
+  'Saia e entre de novo com sua senha. Se pedirmos um código, use o do autenticador ' +
+  'e gere novos códigos de reserva em Conta.'
 
 const LOST_RESPONSE =
   'Não recebemos a resposta do servidor. A ativação pode ter sido concluída. ' +
@@ -72,6 +78,8 @@ export function EnrollmentWizard({
     announced.current = step.kind
     heading.current?.focus()
   }, [step.kind])
+
+  useEffect(() => () => onLockChange?.(false), [onLockChange])
 
   async function start(password: string, code?: string) {
     try {
@@ -138,8 +146,9 @@ export function EnrollmentWizard({
             setStep({ kind: 'codes', codes, account: step.enrollment.account })
           }}
           onExpired={(reason) => {
-            if (reason === 'uncertain' && onExpired) onExpired(reason)
-            else setStep({ kind: 'start', notice: EXPIRED })
+            if (reason === 'expired') setStep({ kind: 'start', notice: EXPIRED })
+            else if (onExpired) onExpired(reason)
+            else setStep({ kind: 'start', notice: UNCERTAIN })
           }}
         />
       )}
@@ -237,12 +246,14 @@ function ScanStep({
     setBusy(true)
     onLockChange?.(true)
     try {
-      const result = await api.confirmMfaEnrollment({
-        challenge_token: challengeToken,
-        enrollment_id: enrollment.enrollment_id,
-        code: factor.code,
+      await holdUnauthorized(async () => {
+        const result = await api.confirmMfaEnrollment({
+          challenge_token: challengeToken,
+          enrollment_id: enrollment.enrollment_id,
+          code: factor.code,
+        })
+        onActivated(result.access_token, result.recovery_codes)
       })
-      onActivated(result.access_token, result.recovery_codes)
     } catch (err) {
       setBusy(false)
       onLockChange?.(false)

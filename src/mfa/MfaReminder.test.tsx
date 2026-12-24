@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { tokenStore } from '../api/client'
+import { api } from '../api/endpoints'
 import type { Me } from '../api/types'
 import {
   backupCodes,
@@ -285,6 +286,52 @@ describe('ativação pelo lembrete', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Senha incorreta.')
     expect(screen.getByLabelText('Senha')).toHaveFocus()
     expect(tokenStore.get()).toBe('t')
+  })
+
+  it('mostra os códigos mesmo se outra requisição receber 401 antes da resposta', async () => {
+    let answer: (res: Response) => void = () => {}
+    setup({
+      [START]: () => Response.json(enrollment),
+      [CONFIRM]: () => new Promise<Response>((resolve) => (answer = resolve)),
+      'GET /v1/conversions/c1': ({ authorization }) =>
+        authorization === 'Bearer novo'
+          ? Response.json({ id: 'c1' })
+          : problem(401, 'unauthorized'),
+    })
+    renderApp('/documents')
+    await openWizard()
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Código do autenticador' }),
+      '012345{Enter}',
+    )
+    await screen.findByRole('button', { name: 'Ativando…' })
+    const other = api.getConversion('c1').catch(() => null)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    answer(Response.json({ access_token: 'novo', recovery_codes: backupCodes }))
+
+    await screen.findByRole('list', { name: 'Códigos de reserva' })
+    await expect(other).resolves.toEqual({ id: 'c1' })
+    expect(screen.getByTestId('rota')).toHaveTextContent('/documents')
+    expect(tokenStore.get()).toBe('novo')
+  })
+
+  it('não manda apagar a entrada se o prazo acabar depois de uma resposta perdida', async () => {
+    setup({
+      [START]: () => Response.json({ ...enrollment, expires_in: 1 }),
+      [CONFIRM]: () => Promise.reject(new TypeError('offline')),
+    })
+    renderApp('/documents')
+    await openWizard()
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Código do autenticador' }),
+      '012345{Enter}',
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(/pode ter sido concluída/)
+    await screen.findByRole('button', { name: 'Gerar outro QR code' }, { timeout: 3000 })
+    const notice = within(screen.getByRole('dialog')).getByRole('status')
+    expect(notice).toHaveTextContent(/Não apague a entrada do autenticador/)
+    expect(notice).toHaveTextContent(/[Ee]ntre de novo com sua senha/)
+    expect(screen.queryByText(/apague a entrada anterior/)).not.toBeInTheDocument()
   })
 
   it('leva ao login quando a ativação valeu mas a resposta se perdeu (T13)', async () => {

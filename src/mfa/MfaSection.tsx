@@ -29,6 +29,7 @@ export function MfaSection({
 }) {
   const { refreshMe } = useAuth()
   const [open, setOpen] = useState<Open | null>(null)
+  const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const remaining = mfa.recovery_codes_remaining
 
@@ -159,7 +160,7 @@ export function MfaSection({
             key="confirm"
             title="Gerar códigos de reserva"
             description="Os códigos atuais deixam de funcionar. Os novos são exibidos apenas uma vez."
-            onClose={() => setOpen(null)}
+            onClose={busy ? undefined : () => setOpen(null)}
           >
             <ConfirmForm
               needsCode
@@ -167,6 +168,7 @@ export function MfaSection({
               submitLabel="Gerar códigos"
               busyLabel="Gerando…"
               onCancel={() => setOpen(null)}
+              onBusyChange={setBusy}
               onSubmit={async (password, code = '') => {
                 const { recovery_codes } = await api.regenerateMfaRecoveryCodes({
                   password,
@@ -182,7 +184,7 @@ export function MfaSection({
         <Dialog
           title="Desativar verificação em duas etapas"
           description="Sua conta voltará a usar só a senha. O autenticador e os códigos de reserva deixam de funcionar."
-          onClose={() => setOpen(null)}
+          onClose={busy ? undefined : () => setOpen(null)}
         >
           <ConfirmForm
             needsCode
@@ -191,6 +193,7 @@ export function MfaSection({
             busyLabel="Desativando…"
             submitClass="btn btn-danger"
             onCancel={() => setOpen(null)}
+            onBusyChange={setBusy}
             onSubmit={async (password, code = '') => {
               await api.disableMfa({ password, code })
               finish('Verificação em duas etapas desativada.')

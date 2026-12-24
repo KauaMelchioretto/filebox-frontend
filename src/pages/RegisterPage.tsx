@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useSession } from '../auth/AuthContext'
 import type { LoginState } from '../auth/returnPath'
+import { useMounted } from '../auth/useMounted'
 import { api } from '../api/endpoints'
 import { errorMessage } from '../api/errors'
 import { NICKNAME_PATTERN } from '../format'
@@ -10,7 +11,8 @@ import { Alert, Field, SecretBox } from '../components/ui'
 
 export function RegisterPage() {
   const navigate = useNavigate()
-  const { completeLogin } = useSession()
+  const { completeLogin, lockNavigation } = useSession()
+  const mounted = useMounted()
   const [nickname, setNickname] = useState('')
   const [password, setPassword] = useState('')
   const [invite, setInvite] = useState('')
@@ -99,9 +101,11 @@ export function RegisterPage() {
           onActivated={completeLogin}
           onDone={() => navigate('/documents', { replace: true })}
           onCancel={() => navigate('/login', { replace: true })}
-          onExpired={(notice) =>
+          onExpired={(notice) => {
+            if (!mounted.current) return
             navigate('/login', { replace: true, state: { notice } satisfies LoginState })
-          }
+          }}
+          onLockChange={lockNavigation}
         />
       </section>
     )

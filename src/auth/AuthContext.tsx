@@ -33,6 +33,9 @@ export interface SessionValue {
   completeLogin: (token: string) => void
   /** Troca o token da mesma conta, pois mudar o fator encerra as sessões anteriores. */
   renewSession: (token: string) => void
+  /** Sair da tela agora perderia a ativação do autenticador ou os códigos de reserva. */
+  navigationLocked: boolean
+  lockNavigation: (locked: boolean) => void
   /** A pessoa saiu por vontade própria: o próximo login não volta à rota dela. */
   signedOut: boolean
 }
@@ -44,6 +47,8 @@ function outsideProvider(): never {
 const SessionContext = createContext<SessionValue>({
   completeLogin: outsideProvider,
   renewSession: outsideProvider,
+  navigationLocked: false,
+  lockNavigation: outsideProvider,
   signedOut: false,
 })
 
@@ -52,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [signedOut, setSignedOut] = useState(false)
+  const [navigationLocked, lockNavigation] = useState(false)
   const loading = token !== null && me === null && !loadFailed
 
   useEffect(() => {
@@ -82,19 +88,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const renewSession = useCallback((next: string) => {
     setLoadFailed(false)
+    tokenStore.renew(next)
+    setToken(next)
+  }, [])
+
+  const completeLogin = useCallback((next: string) => {
+    reminderSeen.clear()
+    setMe(null)
+    setLoadFailed(false)
     setSignedOut(false)
     tokenStore.set(next)
     setToken(next)
   }, [])
-
-  const completeLogin = useCallback(
-    (next: string) => {
-      reminderSeen.clear()
-      setMe(null)
-      renewSession(next)
-    },
-    [renewSession],
-  )
 
   const login = useCallback(
     async (nickname: string, password: string): Promise<LoginOutcome> => {
@@ -125,17 +130,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const refreshMe = useCallback(async () => {
+    // Um envio pode chamar isto depois de a sessão da mesma conta ser renovada.
+    const current = tokenStore.get()
     const profile = await api.me()
-    if (token && token === tokenStore.get()) setMe(profile)
-  }, [token])
+    if (current && current === tokenStore.get()) setMe(profile)
+  }, [])
 
   const value = useMemo<AuthValue>(
     () => ({ token, me, loading, login, logout, refreshMe }),
     [token, me, loading, login, logout, refreshMe],
   )
   const session = useMemo<SessionValue>(
-    () => ({ completeLogin, renewSession, signedOut }),
-    [completeLogin, renewSession, signedOut],
+    () => ({ completeLogin, renewSession, navigationLocked, lockNavigation, signedOut }),
+    [completeLogin, renewSession, navigationLocked, signedOut],
   )
   return (
     <AuthContext.Provider value={value}>

@@ -2,6 +2,10 @@ import { ApiError, problemFrom } from './errors'
 import type { ConversionWarning } from './types'
 
 const TOKEN_KEY = 'filebox.token'
+const ACTIVATION_PATH = '/v1/auth/mfa/enroll/confirm'
+
+let renewed: { from: string | null; to: string } | null = null
+let activation: Promise<unknown> | null = null
 
 export function apiBase(): string {
   const raw = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080'
@@ -12,6 +16,11 @@ export const tokenStore = {
   get: (): string | null => sessionStorage.getItem(TOKEN_KEY),
   set: (token: string) => sessionStorage.setItem(TOKEN_KEY, token),
   clear: () => sessionStorage.removeItem(TOKEN_KEY),
+  /** Troca o token da mesma conta. As requisições do anterior passam a usar o novo. */
+  renew: (token: string) => {
+    renewed = { from: tokenStore.get(), to: token }
+    tokenStore.set(token)
+  },
 }
 
 type UnauthorizedHandler = () => void
@@ -21,10 +30,25 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
   onUnauthorized = handler
 }
 
-function handleUnauthorized(token: string | null) {
-  if (token !== tokenStore.get()) return
+/**
+ * Ativar um autenticador encerra a sessão antes de a resposta trazer o token novo.
+ * Os 401 que chegam nesse intervalo esperam `task`, que deve gravar o token recebido.
+ */
+export function holdUnauthorized(task: () => Promise<void>): Promise<void> {
+  const running = task()
+  activation = running.catch(() => {})
+  return running
+}
+
+/** Encerra a sessão, ou devolve `true` se a requisição pode ser refeita com o token novo. */
+async function handleUnauthorized(token: string | null, path?: string): Promise<boolean> {
+  // A própria ativação não pode esperar por si mesma.
+  if (path !== ACTIVATION_PATH) await activation
+  const current = tokenStore.get()
+  if (token !== current) return token === renewed?.from && current === renewed?.to
   tokenStore.clear()
   onUnauthorized?.()
+  return false
 }
 
 export interface RequestOptions {
@@ -75,7 +99,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     const err = problemFrom(payload, res.status, parseRetryAfter(res))
     // Senha errada numa confirmação também é 401, mas não encerra a sessão.
     if (res.status === 401 && auth && err.code !== 'invalid_credentials') {
-      handleUnauthorized(token)
+      if (await handleUnauthorized(token, path)) return request<T>(path, opts)
     }
     throw err
   }
@@ -113,7 +137,7 @@ export function putChunk<T>(
     xhr.onerror = network
     xhr.onabort = () => reject(signal.reason)
     xhr.onloadend = () => signal.removeEventListener('abort', abort)
-    xhr.onload = () => {
+    xhr.onload = async () => {
       let payload: unknown
       try {
         payload = JSON.parse(xhr.responseText)
@@ -126,7 +150,11 @@ export function putChunk<T>(
         return
       }
       const retry = Number(xhr.getResponseHeader('Retry-After'))
-      if (xhr.status === 401) handleUnauthorized(token)
+      if (xhr.status === 401 && (await handleUnauthorized(token))) {
+        if (signal.aborted) reject(signal.reason)
+        else resolve(putChunk<T>(path, bytes, sha256, signal, onProgress))
+        return
+      }
       reject(problemFrom(payload, xhr.status, retry > 0 ? retry : undefined))
     }
     signal.addEventListener('abort', abort, { once: true })
@@ -217,7 +245,7 @@ export function convertFile(
         payload = undefined
       }
       const retry = Number(xhr.getResponseHeader('Retry-After'))
-      if (xhr.status === 401) handleUnauthorized(token)
+      if (xhr.status === 401) await handleUnauthorized(token)
       reject(
         problemFrom(
           payload,

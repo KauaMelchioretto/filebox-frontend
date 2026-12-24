@@ -173,3 +173,25 @@ it('nova chave pede código só com o fator ativo e funciona com servidor antigo
   await waitFor(() => expect(screen.getByLabelText('Senha')).toHaveValue(''))
   expect(screen.queryByLabelText('Código do autenticador')).not.toBeInTheDocument()
 })
+
+it.each([
+  ['Gerar códigos de reserva', 'Gerar códigos', 'recovery-codes/regenerate'],
+  ['Desativar', 'Desativar', 'disable'],
+])('"%s" não fecha com o pedido em curso', async (action, submit, path) => {
+  current = profile(enabled)
+  let answer: (res: Response) => void = () => {}
+  open({
+    [`POST /v1/me/mfa/${path}`]: () =>
+      new Promise<Response>((resolve) => (answer = resolve)),
+  })
+  await press(action)
+  expect(button('Fechar')).toBeInTheDocument()
+  await confirmInDialog(submit)
+  expect(button('Fechar')).not.toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+  answer(problem(422, 'invalid_code'))
+  await user.click(await screen.findByRole('button', { name: 'Fechar' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})

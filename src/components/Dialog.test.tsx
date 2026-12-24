@@ -50,3 +50,42 @@ it('prende o foco, isola o fundo e devolve o foco ao fechar com Esc', async () =
   expect(container.inert).toBe(false)
   expect(screen.getByRole('button', { name: 'Abrir' })).toHaveFocus()
 })
+
+it('fecha com Esc e recupera o foco depois de um clique no fundo', async () => {
+  const user = userEvent.setup()
+  const onClose = vi.fn()
+  render(<Demo onClose={onClose} />)
+  await user.click(screen.getByRole('button', { name: 'Abrir' }))
+  const layer = screen.getByRole('dialog').parentElement!
+
+  await user.click(layer)
+  await user.tab()
+  expect(screen.getByRole('button', { name: 'Fechar' })).toHaveFocus()
+
+  await user.click(layer)
+  await user.keyboard('{Escape}')
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('com dois diálogos, Esc fecha só o de cima', async () => {
+  const user = userEvent.setup()
+  const below = vi.fn()
+  const above = vi.fn()
+  const dialogs = (both: boolean) => (
+    <>
+      <Dialog title="De baixo" onClose={below}>
+        a
+      </Dialog>
+      {both && (
+        <Dialog title="De cima" onClose={above}>
+          b
+        </Dialog>
+      )}
+    </>
+  )
+  const { rerender } = render(dialogs(false))
+  rerender(dialogs(true))
+  await user.keyboard('{Escape}')
+  expect(above).toHaveBeenCalledOnce()
+  expect(below).not.toHaveBeenCalled()
+})

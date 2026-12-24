@@ -16,6 +16,8 @@ interface Props {
   dialogFocus?: boolean
   onSubmit: (password: string, code?: string) => Promise<void>
   onCancel?: () => void
+  /** Com um pedido em curso, fechar esconderia o resultado. */
+  onBusyChange?: (busy: boolean) => void
 }
 
 /** Confirma a senha e, com o fator ativo, um código, antes de uma ação sensível. */
@@ -28,6 +30,7 @@ export function ConfirmForm({
   dialogFocus,
   onSubmit,
   onCancel,
+  onBusyChange,
 }: Props) {
   const passwordId = useId()
   const factor = useSecondFactor()
@@ -43,6 +46,7 @@ export function ConfirmForm({
     setError(null)
     if (withCode && !factor.validate(optional)) return
     setBusy(true)
+    onBusyChange?.(true)
     try {
       await onSubmit(password, (withCode && factor.code.trim()) || undefined)
       setPassword('')
@@ -54,6 +58,7 @@ export function ConfirmForm({
       else document.getElementById(passwordId)?.focus()
     } finally {
       setBusy(false)
+      onBusyChange?.(false)
     }
   }
 

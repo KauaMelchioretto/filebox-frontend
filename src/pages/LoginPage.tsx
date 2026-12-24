@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router'
 import { useAuth, useSession } from '../auth/AuthContext'
+import { useMounted } from '../auth/useMounted'
 import { returnPath, type LoginNotice, type LoginState } from '../auth/returnPath'
 import { errorMessage } from '../api/errors'
 import type { LoginChallenge } from '../api/types'
@@ -31,7 +32,8 @@ function remainingText(remaining: number | undefined): string {
 
 export function LoginPage() {
   const { token, login } = useAuth()
-  const { completeLogin } = useSession()
+  const { completeLogin, lockNavigation } = useSession()
+  const mounted = useMounted()
   const navigate = useNavigate()
   const { state } = useLocation() as { state: LoginState | null }
   const destination = returnPath(state)
@@ -47,8 +49,16 @@ export function LoginPage() {
     return <Navigate to={destination} replace />
   }
 
+  // Quem sai no aviso do código de reserva continua nesta mesma tela.
+  if (!token && step.kind === 'backup-used') {
+    setStep({ kind: 'password' })
+    setNickname('')
+  }
+
   /** Deixa no histórico só o motivo, para explicar uma recarga no meio da etapa. */
   function remember(pending?: LoginNotice) {
+    // A resposta pode chegar depois de a pessoa ir para outra tela.
+    if (!mounted.current) return
     navigate('/login', { replace: true, state: { from: state?.from, notice: pending } })
   }
 
@@ -117,6 +127,7 @@ export function LoginPage() {
           onDone={() => navigate(destination, { replace: true })}
           onCancel={() => backToPassword()}
           onExpired={backToPassword}
+          onLockChange={lockNavigation}
         />
       </section>
     )
