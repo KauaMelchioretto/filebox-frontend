@@ -8,7 +8,13 @@ import { useUploads } from '../uploads/UploadContext'
 import { Alert } from '../components/ui'
 import { DocumentsTable } from '../components/DocumentsTable'
 import { Icon } from '../components/icons'
-import { convertedName, failureMessage, targetLabel } from '../conversions'
+import {
+  conversionError,
+  convertedName,
+  failureMessage,
+  targetLabel,
+  warningMessages,
+} from '../conversions'
 import { compressionPercent, formatBytes } from '../format'
 
 /** Intervalo entre consultas de conversões em andamento. */
@@ -108,16 +114,19 @@ export function DocumentsPage() {
     if (!uploading) dismiss()
   }
 
-  async function onConvert(doc: DocumentItem, target: ConversionTarget) {
+  async function onConvert(doc: DocumentItem, target: ConversionTarget, sheet?: number) {
     clearMessages()
     try {
-      const job = await api.createConversion(doc.id, target)
+      const job =
+        sheet === undefined
+          ? await api.createConversion(doc.id, target)
+          : await api.createConversion(doc.id, target, sheet)
       setConversions((prev) => [
         { job, sourceName: doc.name },
         ...prev.filter((c) => c.job.id !== job.id),
       ])
     } catch (err) {
-      setError(errorMessage(err))
+      setError(conversionError(err))
     }
   }
 
@@ -164,6 +173,15 @@ export function DocumentsPage() {
     } finally {
       setBusyId(null)
     }
+  }
+
+  /** Nome da cópia. O CSV leva o nome da aba, que só o servidor sabe montar. */
+  function outputName({ job, sourceName }: ConversionEntry): string | null {
+    const saved = items?.find((d) => d.id === job.output_document_id)
+    if (saved) return saved.name
+    return job.target_format === 'csv'
+      ? null
+      : convertedName(sourceName, job.target_format)
   }
 
   const usage = me?.usage
@@ -368,11 +386,13 @@ export function DocumentsPage() {
           </div>
           <ul className="conversion-list">
             {conversions.map((c) => {
-              const output = convertedName(c.sourceName, c.job.target_format)
+              const output = outputName(c)
+              const warnings =
+                c.job.status === 'succeeded' ? warningMessages(c.job.warnings) : []
               return (
                 <li key={c.job.id} className="conversion-item">
                   <div className="conversion-text">
-                    <span className="conversion-name" title={output}>
+                    <span className="conversion-name" title={output ?? undefined}>
                       {c.sourceName} → {targetLabel(c.job.target_format)}
                     </span>
                     <span
@@ -382,15 +402,25 @@ export function DocumentsPage() {
                       {c.job.status === 'failed'
                         ? `${STATUS_LABEL.failed}: ${failureMessage(c.job.error_code)}`
                         : c.job.status === 'succeeded'
-                          ? `${STATUS_LABEL.succeeded}: ${output}`
+                          ? [STATUS_LABEL.succeeded, output].filter(Boolean).join(': ')
                           : STATUS_LABEL[c.job.status]}
                     </span>
+                    {warnings.length > 0 && (
+                      <ul
+                        className="conversion-warnings"
+                        aria-label="Avisos da conversão"
+                      >
+                        {warnings.map((w) => (
+                          <li key={w}>{w}</li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                   {c.job.status === 'succeeded' && c.job.output_document_id && (
                     <button
                       type="button"
                       className="btn btn-sm"
-                      aria-label={`Baixar ${output}`}
+                      aria-label={`Baixar ${output ?? `CSV de ${c.sourceName}`}`}
                       onClick={() => void onDownloadConverted(c)}
                     >
                       <Icon name="download" />
@@ -423,6 +453,7 @@ export function DocumentsPage() {
               onDownload={onDownload}
               onDelete={onDelete}
               loadTargets={(doc) => api.conversionTargets(doc.id)}
+              loadSheets={(doc) => api.documentSheets(doc.id)}
               onConvert={onConvert}
               convertingIds={
                 new Set(
