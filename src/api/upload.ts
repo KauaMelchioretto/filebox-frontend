@@ -24,7 +24,24 @@ interface Checkpoint {
   id: string
   encoding: Encoding
   completing?: boolean
+  // Identificam o envio no aviso exibido após recarregar a página.
+  name?: string
+  user?: string
+  api?: string
 }
+
+/** Envio interrompido cujo arquivo precisa ser selecionado novamente. */
+export interface InterruptedUpload {
+  key: string
+  id: string
+  name: string
+  received: number
+  completing: boolean
+  /** A sessão sumiu durante a finalização: o documento pode ter sido gravado. */
+  uncertain: boolean
+}
+
+const keyPrefix = 'filebox.upload.v1.'
 
 const blockSize = 4 * 1024 * 1024
 const maxPartSize = 2 * blockSize
@@ -64,6 +81,66 @@ async function retryLimited<T>(signal: AbortSignal, send: () => Promise<T>): Pro
   }
 }
 
+// A cópia de uma aba leva o sessionStorage junto. A trava indica que o envio
+// continua ativo ou pausado em outra aba.
+const lockName = (id: string) => 'filebox.upload.' + id
+
+async function lockedUploads(): Promise<Set<string | undefined>> {
+  const state = await navigator.locks?.query()
+  return new Set(state?.held?.map((lock) => lock.name))
+}
+
+function forget(key: string, id: string | undefined) {
+  const saved = sessionStorage.getItem(key)
+  // Outro envio do mesmo arquivo pode já ter gravado a própria sessão.
+  if (saved && JSON.parse(saved).id === id) sessionStorage.removeItem(key)
+}
+
+/** Recupera os envios deste usuário que a recarga da página interrompeu. */
+export async function findInterrupted(
+  user: string,
+  signal: AbortSignal,
+): Promise<InterruptedUpload[]> {
+  const saved = Object.keys(sessionStorage)
+    .filter((key) => key.startsWith(keyPrefix))
+    .map((key) => ({
+      key,
+      checkpoint: JSON.parse(sessionStorage.getItem(key)!) as Checkpoint,
+    }))
+    .filter(({ checkpoint: c }) => c.name && c.user === user && c.api === apiBase())
+  const locked = await lockedUploads()
+  const found = await Promise.all(
+    saved.map(async ({ key, checkpoint: { id, name, completing = false } }) => {
+      if (locked.has(lockName(id))) return null
+      const item = { key, id, name: name!, received: 0, completing, uncertain: false }
+      try {
+        const path = '/v1/uploads/' + encodeURIComponent(id)
+        const session = await request<Session>(path, { signal })
+        return { ...item, received: session.received_bytes }
+      } catch (err) {
+        // Sem resposta do servidor, a retomada ainda pode ser possível.
+        if (!(err instanceof ApiError && err.status === 404)) return item
+        if (completing) return { ...item, uncertain: true }
+        forget(key, id)
+        return null
+      }
+    }),
+  )
+  return found.filter((item) => item !== null)
+}
+
+export async function discardInterrupted(item: InterruptedUpload) {
+  const { key, id, completing } = item
+  forget(key, id)
+  if (item.uncertain || (await lockedUploads()).has(lockName(id))) return
+  try {
+    await request('/v1/uploads/' + encodeURIComponent(id), { method: 'DELETE' })
+  } catch (err) {
+    if (completing) throw new Error(uncertain)
+    if (!(err instanceof ApiError && err.status === 404)) throw err
+  }
+}
+
 const uncertain =
   'Não foi possível confirmar a conclusão. Confira a lista antes de reenviar.'
 
@@ -71,6 +148,7 @@ export class DocumentUpload {
   private key = ''
   private checkpoint?: Checkpoint
   private creating?: Promise<Session>
+  private unlock?: () => void
 
   constructor(
     readonly file: File,
@@ -88,11 +166,21 @@ export class DocumentUpload {
     sessionStorage.setItem(this.key, JSON.stringify(checkpoint))
   }
 
+  private lock() {
+    if (this.unlock || !navigator.locks) return
+    const released = new Promise<void>((resolve) => (this.unlock = resolve))
+    void navigator.locks.request(lockName(this.checkpoint!.id), () => released)
+  }
+
+  /** Deixa outra aba, ou um novo login, continuar este envio. */
+  release() {
+    this.unlock?.()
+    this.unlock = undefined
+  }
+
   private clear() {
-    const saved = sessionStorage.getItem(this.key)
-    // Outro envio do mesmo arquivo pode já ter gravado a própria sessão.
-    if (saved && JSON.parse(saved).id === this.checkpoint?.id)
-      sessionStorage.removeItem(this.key)
+    this.release()
+    forget(this.key, this.checkpoint?.id)
     this.checkpoint = undefined
   }
 
@@ -109,12 +197,15 @@ export class DocumentUpload {
     const session = await retryLimited(signal, () =>
       request<Session>('/v1/uploads', { method: 'POST', body }),
     )
-    this.save({ id: session.id, encoding })
+    const { user } = this
+    this.save({ id: session.id, encoding, name: file.name, user, api: apiBase() })
     return session
   }
 
   async cancel() {
-    await this.creating?.catch(() => {})
+    // Sem criação pendente, apaga o ponto de retomada já nesta chamada, antes
+    // que a tela o liste como envio interrompido.
+    if (this.creating) await this.creating.catch(() => {})
     if (!this.checkpoint) return
     const { path, checkpoint } = this
     this.clear()
@@ -145,7 +236,7 @@ export class DocumentUpload {
       file.size,
       file.lastModified,
     ]
-    this.key = 'filebox.upload.v1.' + (await sha256(JSON.stringify(identity)))
+    this.key = keyPrefix + (await sha256(JSON.stringify(identity)))
     await this.creating?.catch(() => {})
     signal.throwIfAborted()
     const saved = sessionStorage.getItem(this.key)
@@ -192,6 +283,7 @@ export class DocumentUpload {
         }
         signal.throwIfAborted()
       }
+      this.lock()
       const { encoding } = this.checkpoint!
       const { chunk_size, next_index, received_bytes } = session
       if (!Number.isSafeInteger(chunk_size) || chunk_size < 1)

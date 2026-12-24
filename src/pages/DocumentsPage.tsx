@@ -297,6 +297,40 @@ export function DocumentsPage() {
         </section>
       )}
 
+      {uploads.interrupted.map((item) => (
+        <section key={item.key} className="card upload" aria-label="Envio interrompido">
+          <p className="upload-note" role="status">
+            {item.uncertain ? (
+              <>
+                O envio de “{item.name}” foi interrompido na finalização. Confira a lista
+                antes de reenviar.
+              </>
+            ) : (
+              <>
+                O envio de “{item.name}” foi interrompido. Selecione o mesmo arquivo para
+                continuar.
+              </>
+            )}
+          </p>
+          <div className="upload-actions">
+            <span className="muted">
+              {item.received > 0 && `${formatBytes(item.received)} já enviados`}
+            </span>
+            {!item.uncertain && (
+              <button className="btn btn-sm" onClick={() => fileInput.current?.click()}>
+                Selecionar arquivo
+              </button>
+            )}
+            <button
+              className="btn btn-ghost btn-sm"
+              onClick={() => uploads.discard(item)}
+            >
+              {item.uncertain ? 'Entendi' : 'Descartar'}
+            </button>
+          </div>
+        </section>
+      ))}
+
       {error && <Alert onClose={() => setError(null)}>{error}</Alert>}
       {uploads.error && <Alert onClose={dismiss}>{uploads.error}</Alert>}
       {uploads.notice && (

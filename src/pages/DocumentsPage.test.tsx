@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AuthContext, AuthProvider, useAuth, type AuthValue } from '../auth/AuthContext'
-import { tokenStore } from '../api/client'
+import { apiBase, tokenStore } from '../api/client'
 import { api } from '../api/endpoints'
 import type { Conversion, DocumentItem } from '../api/types'
 import { FetchXhr } from '../test/xhr'
@@ -47,8 +47,12 @@ function renderPage(
       <UploadProvider>{visible && <DocumentsPage />}</UploadProvider>
     </AuthContext.Provider>
   )
-  const { rerender } = render(page(true))
-  return { refreshMe, show: (visible: boolean) => rerender(page(visible)) }
+  const { rerender, unmount } = render(page(true))
+  return {
+    refreshMe,
+    unmount,
+    show: (visible: boolean) => rerender(page(visible)),
+  }
 }
 
 afterEach(() => {
@@ -168,6 +172,7 @@ describe('DocumentsPage › envio', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    sessionStorage.clear()
   })
 
   it('preserva o envio para retomar quando o login expira', async () => {
@@ -371,5 +376,237 @@ describe('DocumentsPage › envio', () => {
     show(false)
     show(true)
     expect(screen.getByText(reason)).toBeInTheDocument()
+  })
+
+  describe('após recarregar a página', () => {
+    const text = /O envio de “dados.csv” foi interrompido/
+    const interrupt = (extra = {}) =>
+      sessionStorage.setItem(
+        'filebox.upload.v1.x',
+        JSON.stringify({
+          id: 'abc',
+          encoding: 'identity',
+          name: 'dados.csv',
+          user: 'u1',
+          api: apiBase(),
+          ...extra,
+        }),
+      )
+    const gone = () => Response.json({ code: 'not_found' }, { status: 404 })
+
+    it('avisa e continua quando o mesmo arquivo é selecionado', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      const calls = serve({
+        'POST ': () => Response.json(session),
+        'PUT /abc/chunks/0': () => new Promise(() => {}),
+        'GET /abc': () => Response.json(acked),
+        'POST /abc/complete': () => Response.json(csv),
+      })
+      const first = renderPage(undefined, me)
+      await choose()
+      await waitFor(() => expect(calls).toContain('PUT /abc/chunks/0'))
+      expect(screen.queryByText(text)).not.toBeInTheDocument()
+      first.unmount()
+      calls.length = 0
+
+      renderPage(undefined, me)
+      expect(await screen.findByText(text)).toBeInTheDocument()
+      expect(screen.getByText('3 B já enviados')).toBeInTheDocument()
+      const picker = vi.spyOn(HTMLInputElement.prototype, 'click')
+      await click('Selecionar arquivo')
+      expect(picker).toHaveBeenCalledOnce()
+      await choose()
+      expect(
+        await screen.findByText('“dados.csv” enviado com sucesso.'),
+      ).toBeInTheDocument()
+      expect(calls).not.toContain('POST ')
+      expect(calls).not.toContain('PUT /abc/chunks/0')
+      expect(screen.queryByText(text)).not.toBeInTheDocument()
+    })
+
+    it('descarta o envio também no servidor', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      interrupt()
+      const calls = serve({
+        'GET /abc': () => Response.json(session),
+        'DELETE /abc': () => new Response(null, { status: 204 }),
+      })
+      renderPage(undefined, me)
+      await screen.findByText(text)
+      await click('Descartar')
+      await waitFor(() => expect(calls).toEqual(['GET /abc', 'DELETE /abc']))
+      expect(screen.queryByText(text)).not.toBeInTheDocument()
+      expect(sessionStorage.length).toBe(0)
+    })
+
+    it('não avisa se a sessão expirou', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      interrupt()
+      serve({ 'GET /abc': gone })
+      renderPage(undefined, me)
+      await waitFor(() => expect(sessionStorage.length).toBe(0))
+      expect(screen.queryByText(text)).not.toBeInTheDocument()
+    })
+
+    it('pede para conferir a lista se parou na finalização', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      interrupt({ completing: true })
+      const calls = serve({ 'GET /abc': gone })
+      renderPage(undefined, me)
+      expect(await screen.findByText(/Confira a lista/)).toBeInTheDocument()
+      await click('Entendi')
+      expect(screen.queryByText(text)).not.toBeInTheDocument()
+      expect(sessionStorage.length).toBe(0)
+      expect(calls).toEqual(['GET /abc'])
+    })
+
+    it('não mostra o envio de outro usuário', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      interrupt({ user: 'u2' })
+      const calls = serve({})
+      renderPage(undefined, me)
+      await screen.findByText(/Nenhum documento ainda/)
+      expect(screen.queryByText(text)).not.toBeInTheDocument()
+      expect(calls).toEqual([])
+      expect(sessionStorage.length).toBe(1)
+    })
+
+    it('não avisa sobre um envio que acabou de ser cancelado', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      const calls = serve({
+        'POST ': () => Response.json(session),
+        'PUT /abc/chunks/0': () => new Promise(() => {}),
+        'DELETE /abc': () => new Response(null, { status: 204 }),
+      })
+      renderPage(undefined, me)
+      await choose()
+      await waitFor(() => expect(calls).toContain('PUT /abc/chunks/0'))
+      await click('Cancelar')
+      await waitFor(() => expect(calls.at(-1)).toBe('DELETE /abc'))
+      expect(calls).not.toContain('GET /abc')
+    })
+
+    it('ignora e não derruba um envio ativo em outra aba', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      interrupt()
+      const held: { name: string }[] = []
+      vi.stubGlobal('navigator', { locks: { query: async () => ({ held }) } })
+      const calls = serve({ 'GET /abc': () => Response.json(session) })
+      const first = renderPage(undefined, me)
+      await screen.findByText(text)
+      // A outra aba retomou o envio depois que o aviso apareceu nesta.
+      held.push({ name: 'filebox.upload.abc' })
+      fireEvent.click(screen.getByRole('button', { name: 'Descartar' }))
+      await waitFor(() => expect(first.refreshMe).toHaveBeenCalled())
+      expect(calls).toEqual(['GET /abc'])
+
+      first.unmount()
+      interrupt()
+      calls.length = 0
+      renderPage(undefined, me)
+      await screen.findByText(/Nenhum documento ainda/)
+      expect(screen.queryByText(text)).not.toBeInTheDocument()
+      expect(calls).toEqual([])
+    })
+
+    it('mantém a trava do envio até ele terminar', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      const held = new Set<string>()
+      const locks = {
+        query: async () => ({ held: [...held].map((name) => ({ name })) }),
+        request: async (name: string, run: () => Promise<void>) => {
+          held.add(name)
+          await run()
+          held.delete(name)
+        },
+      }
+      Object.defineProperty(navigator, 'locks', { value: locks, configurable: true })
+      try {
+        let finish: (res: Response) => void = () => {}
+        serve({
+          'POST ': () => Response.json(session),
+          'PUT /abc/chunks/0': () =>
+            new Promise<Response>((resolve) => (finish = resolve)),
+          'POST /abc/complete': () => Response.json(csv),
+        })
+        renderPage(undefined, me)
+        await choose()
+        await waitFor(() => expect([...held]).toEqual(['filebox.upload.abc']))
+        await screen.findByText(/^Enviando/)
+        finish(Response.json(acked))
+        await screen.findByText('“dados.csv” enviado com sucesso.')
+        await waitFor(() => expect(held.size).toBe(0))
+      } finally {
+        Reflect.deleteProperty(navigator, 'locks')
+      }
+    })
+
+    it('continua oferecendo o descarte quando não há vaga para outro envio', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      interrupt({ name: 'antigo.csv' })
+      serve({
+        'GET /abc': () => Response.json(session),
+        'POST ': () => Response.json({ code: 'too_many_uploads' }, { status: 429 }),
+      })
+      renderPage(undefined, me)
+      await screen.findByText(/“antigo.csv” foi interrompido/)
+      await choose()
+      expect(await screen.findByText(/Há envios demais/)).toBeInTheDocument()
+      expect(await screen.findByText(/“antigo.csv” foi interrompido/)).toBeInTheDocument()
+    })
+
+    it('avisa ao descartar se o documento pode ter sido salvo', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      interrupt({ completing: true })
+      serve({
+        'GET /abc': () => Response.json({ code: 'internal' }, { status: 503 }),
+        'DELETE /abc': gone,
+      })
+      renderPage(undefined, me)
+      await screen.findByText(text)
+      await click('Descartar')
+      expect(await screen.findByText(/Confira a lista/)).toBeInTheDocument()
+    })
+
+    it('volta a avisar após o novo login, mas não ao próximo usuário', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      let user = me
+      let profile = Promise.resolve()
+      const calls = serve({
+        ...auth(() => user),
+        'GET /v1/me': async () => {
+          await profile
+          return Response.json(user)
+        },
+        'POST ': () => Response.json(session),
+        'PUT /abc/chunks/0': () => new Promise(() => {}),
+        'GET /abc': () => Response.json(session),
+      })
+      renderApp()
+      await choose()
+      await waitFor(() => expect(calls).toContain('PUT /abc/chunks/0'))
+      await click('Sair')
+      await userEvent.click(await screen.findByRole('button', { name: 'Entrar' }))
+      expect(await screen.findByText(text)).toBeInTheDocument()
+
+      await click('Sair')
+      await screen.findByRole('button', { name: 'Entrar' })
+      user = { ...me!, id: 'u2', nickname: 'bob' }
+      let loaded = () => {}
+      profile = new Promise((resolve) => (loaded = resolve))
+      const seen: string[] = []
+      const observer = new MutationObserver(() => {
+        seen.push(document.body.textContent ?? '')
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+      await click('Entrar')
+      await screen.findByRole('combobox')
+      loaded()
+      await waitFor(() => expect(calls.at(-1)).toBe('GET /v1/me'))
+      await screen.findByText(/Nenhum documento ainda/)
+      observer.disconnect()
+      expect(seen.length).toBeGreaterThan(0)
+      expect(seen.some((body) => body.includes('dados.csv'))).toBe(false)
+    })
   })
 })

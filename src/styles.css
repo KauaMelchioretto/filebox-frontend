@@ -608,6 +608,11 @@ input[type='file']:focus-visible + label {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.upload-note {
+  margin: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
 .upload-pct {
   font-family: var(--mono);
   font-size: 13px;

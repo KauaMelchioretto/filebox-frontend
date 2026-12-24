@@ -48,7 +48,9 @@ A conversão avulsa continua usando o envio direto para `/v1/convert`.
 
 O envio continua ao trocar de tela dentro do Filebox. Fechar ou recarregar a aba o interrompe.
 Use **Pausar** e **Retomar** durante o envio ou **Retomar** após uma falha de rede.
-Após recarregar a página, selecione novamente o mesmo arquivo na mesma aba e conta.
+Após recarregar a página, a tela Documentos avisa quais envios foram interrompidos.
+Selecione novamente o mesmo arquivo, na mesma aba e conta, para continuar, ou use
+**Descartar**.
 O navegador recupera o identificador da sessão e a codificação em `sessionStorage`,
 consulta o progresso no servidor e reprocessa os blocos locais para calcular o hash.
 Só transmite as partes pendentes. A retomada depende de uma sessão ativa no backend

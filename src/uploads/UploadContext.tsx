@@ -10,7 +10,14 @@ import {
 } from 'react'
 import { tokenStore } from '../api/client'
 import { ApiError, errorMessage } from '../api/errors'
-import { DocumentUpload, type Compression, type Progress } from '../api/upload'
+import {
+  discardInterrupted,
+  DocumentUpload,
+  findInterrupted,
+  type Compression,
+  type InterruptedUpload,
+  type Progress,
+} from '../api/upload'
 import { useAuth } from '../auth/AuthContext'
 
 export interface UploadsValue {
@@ -19,12 +26,15 @@ export interface UploadsValue {
   paused: boolean
   error: string | null
   notice: string | null
+  /** Envios que a recarga da página ou o fim do login interrompeu. */
+  interrupted: InterruptedUpload[]
   /** Muda quando a lista de documentos precisa ser recarregada. */
   revision: number
   start: (file: File, compression: Compression) => void
   pause: () => void
   resume: () => void
   cancel: () => void
+  discard: (item: InterruptedUpload) => void
   dismiss: () => void
 }
 
@@ -39,7 +49,9 @@ function resumable(err: unknown): boolean {
     (err.status === 0 ||
       // O envio pertence ao usuário e continua válido após um novo login.
       err.status === 401 ||
-      err.status === 429 ||
+      // Sem vaga, nada foi criado. Os envios interrompidos voltam a aparecer
+      // para que o usuário possa descartar um deles.
+      (err.status === 429 && err.code !== 'too_many_uploads') ||
       (err.status >= 500 && err.status !== 507))
   )
 }
@@ -53,7 +65,9 @@ export function UploadProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
+  const [interrupted, setInterrupted] = useState<InterruptedUpload[]>([])
   const controller = useRef<AbortController | null>(null)
+  const current = useRef<DocumentUpload | null>(null)
 
   const changed = useCallback(() => {
     setRevision((n) => n + 1)
@@ -72,6 +86,7 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     if (!token) return
     return () => {
       controller.current?.abort()
+      current.current?.release()
       setUpload(null)
       dismiss()
     }
@@ -81,6 +96,7 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     async (next: DocumentUpload) => {
       const active = new AbortController()
       controller.current = active
+      current.current = next
       dismiss()
       setUpload(next)
       setPaused(false)
@@ -112,14 +128,44 @@ export function UploadProvider({ children }: { children: ReactNode }) {
   )
 
   const userId = me?.id
-  const value = useMemo<UploadsValue>(
-    () => ({
+  const idle = !upload
+  useEffect(() => {
+    if (!userId || !idle) return
+    const active = new AbortController()
+    void findInterrupted(userId, active.signal).then((found) => {
+      if (!active.signal.aborted) setInterrupted(found)
+    })
+    return () => {
+      active.abort()
+      setInterrupted([])
+    }
+  }, [userId, idle])
+
+  const value = useMemo<UploadsValue>(() => {
+    const finish = (removal: Promise<void> | undefined) => {
+      // O resultado não interessa a quem entrar depois nesta aba.
+      const same = () => tokenStore.get() === token
+      removal
+        ?.catch((err: unknown) => {
+          if (!same()) return
+          setError(
+            err instanceof ApiError
+              ? 'Envio interrompido. A sessão no servidor será descartada ao expirar.'
+              : errorMessage(err),
+          )
+        })
+        .finally(() => {
+          if (same()) changed()
+        })
+    }
+    return {
       file: upload?.file ?? null,
       progress,
       paused,
       error,
       notice,
       revision,
+      interrupted,
       start: (file, compression) =>
         void send(new DocumentUpload(file, userId, compression)),
       pause: () => {
@@ -130,41 +176,32 @@ export function UploadProvider({ children }: { children: ReactNode }) {
         if (upload) void send(upload)
       },
       cancel: () => {
-        // O resultado não interessa a quem entrar depois nesta aba.
-        const same = () => tokenStore.get() === token
         controller.current?.abort()
         dismiss()
         setUpload(null)
-        upload
-          ?.cancel()
-          .catch((err: unknown) => {
-            if (!same()) return
-            setError(
-              err instanceof ApiError
-                ? 'Envio interrompido. A sessão no servidor será descartada ao expirar.'
-                : errorMessage(err),
-            )
-          })
-          .finally(() => {
-            if (same()) changed()
-          })
+        finish(upload?.cancel())
+      },
+      discard: (item) => {
+        dismiss()
+        setInterrupted((items) => items.filter((other) => other !== item))
+        finish(discardInterrupted(item))
       },
       dismiss,
-    }),
-    [
-      upload,
-      progress,
-      paused,
-      error,
-      notice,
-      revision,
-      userId,
-      token,
-      send,
-      changed,
-      dismiss,
-    ],
-  )
+    }
+  }, [
+    upload,
+    progress,
+    paused,
+    error,
+    notice,
+    revision,
+    interrupted,
+    userId,
+    token,
+    send,
+    changed,
+    dismiss,
+  ])
   return <UploadContext.Provider value={value}>{children}</UploadContext.Provider>
 }
 
