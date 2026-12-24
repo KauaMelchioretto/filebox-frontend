@@ -104,10 +104,29 @@ function acquireUpload(id: string): Promise<(() => void) | null> {
   })
 }
 
-function forget(key: string, id: string | undefined) {
+function readCheckpoint(key: string): Checkpoint | undefined {
   const saved = sessionStorage.getItem(key)
+  if (saved === null) return
+  try {
+    const value = JSON.parse(saved) as Checkpoint | null
+    if (
+      typeof value?.id === 'string' &&
+      value.id &&
+      (value.encoding === 'identity' || value.encoding === 'zstd') &&
+      (value.name === undefined || typeof value.name === 'string') &&
+      (value.completing === undefined || typeof value.completing === 'boolean')
+    )
+      return value
+  } catch {
+    // Um registro inválido não deve impedir a recuperação dos outros.
+  }
+  sessionStorage.removeItem(key)
+}
+
+function forget(key: string, id: string | undefined) {
+  const saved = readCheckpoint(key)
   // Outro envio do mesmo arquivo pode já ter gravado a própria sessão.
-  if (saved && JSON.parse(saved).id === id) sessionStorage.removeItem(key)
+  if (saved && saved.id === id) sessionStorage.removeItem(key)
 }
 
 /** Recupera os envios deste usuário que a recarga da página interrompeu. */
@@ -117,16 +136,18 @@ export async function findInterrupted(
 ): Promise<InterruptedUpload[]> {
   const saved = Object.keys(sessionStorage)
     .filter((key) => key.startsWith(keyPrefix))
-    .map((key) => ({
-      key,
-      checkpoint: JSON.parse(sessionStorage.getItem(key)!) as Checkpoint,
-    }))
-    .filter(({ checkpoint: c }) => c.name && c.user === user && c.api === apiBase())
+    .flatMap((key) => {
+      const checkpoint = readCheckpoint(key)
+      if (!checkpoint?.name || checkpoint.user !== user || checkpoint.api !== apiBase())
+        return []
+      return [{ ...checkpoint, key, name: checkpoint.name }]
+    })
+  if (!saved.length) return []
   const locked = await lockedUploads()
   const found = await Promise.all(
-    saved.map(async ({ key, checkpoint: { id, name, completing = false } }) => {
+    saved.map(async ({ key, id, name, completing = false }) => {
       if (locked.has(lockName(id))) return null
-      const item = { key, id, name: name!, received: 0, completing, uncertain: false }
+      const item = { key, id, name, received: 0, completing, uncertain: false }
       try {
         const path = '/v1/uploads/' + encodeURIComponent(id)
         const session = await request<Session>(path, { signal })
@@ -272,8 +293,7 @@ export class DocumentUpload {
       throw new Error('Selecione o arquivo original para continuar o envio.')
     await this.creating?.catch(() => {})
     signal.throwIfAborted()
-    const saved = sessionStorage.getItem(this.key)
-    const checkpoint = this.checkpoint ?? (saved && (JSON.parse(saved) as Checkpoint))
+    const checkpoint = this.checkpoint ?? readCheckpoint(this.key)
     if (checkpoint) {
       await this.lock(checkpoint.id, signal)
       signal.throwIfAborted()

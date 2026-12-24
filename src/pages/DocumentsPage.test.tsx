@@ -453,6 +453,18 @@ describe('DocumentsPage › envio', () => {
       expect(sessionStorage.length).toBe(0)
     })
 
+    it('ignora um registro inválido sem ocultar os demais', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      sessionStorage.setItem('filebox.upload.v1.bad', '{')
+      sessionStorage.setItem('filebox.upload.v1.null', 'null')
+      interrupt()
+      const calls = serve({ 'GET /abc': () => Response.json(session) })
+      renderPage(undefined, me)
+      expect(await screen.findByText(text)).toBeInTheDocument()
+      expect(calls).toEqual(['GET /abc'])
+      expect(Object.keys(sessionStorage)).toEqual(['filebox.upload.v1.x'])
+    })
+
     it('não avisa se a sessão expirou', async () => {
       vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
       interrupt()
