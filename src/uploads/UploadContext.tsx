@@ -30,7 +30,7 @@ export interface UploadsValue {
   interrupted: InterruptedUpload[]
   /** Muda quando a lista de documentos precisa ser recarregada. */
   revision: number
-  start: (file: File, compression: Compression) => void
+  start: (file: File, compression: Compression, resumeKey?: string) => void
   pause: () => void
   resume: () => void
   cancel: () => void
@@ -166,8 +166,8 @@ export function UploadProvider({ children }: { children: ReactNode }) {
       notice,
       revision,
       interrupted,
-      start: (file, compression) =>
-        void send(new DocumentUpload(file, userId, compression)),
+      start: (file, compression, resumeKey) =>
+        void send(new DocumentUpload(file, userId, compression, resumeKey)),
       pause: () => {
         controller.current?.abort()
         setPaused(true)

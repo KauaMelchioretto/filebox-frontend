@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useState, type ChangeEvent } from 'react'
 import { api, downloadDocument } from '../api/endpoints'
 import { ApiError, errorMessage } from '../api/errors'
 import type { Conversion, ConversionTarget, DocumentItem } from '../api/types'
@@ -41,7 +41,6 @@ export function DocumentsPage() {
   const { file: uploading, progress, paused, revision, dismiss } = uploads
   const [conversions, setConversions] = useState<ConversionEntry[]>([])
   const [pollTick, setPollTick] = useState(0)
-  const fileInput = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
     try {
@@ -133,12 +132,12 @@ export function DocumentsPage() {
     }
   }
 
-  function onFile(e: ChangeEvent<HTMLInputElement>) {
+  function onFile(e: ChangeEvent<HTMLInputElement>, resumeKey?: string) {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
     clearMessages()
-    uploads.start(file, compression)
+    uploads.start(file, compression, resumeKey)
   }
 
   async function onDownload(doc: DocumentItem) {
@@ -193,11 +192,10 @@ export function DocumentsPage() {
             <option value="identity">Sem compactação local</option>
           </select>
           <input
-            ref={fileInput}
             type="file"
             className="sr-only"
             id="file-upload"
-            onChange={onFile}
+            onChange={(event) => onFile(event)}
             disabled={uploading !== null}
           />
           <label
@@ -317,9 +315,17 @@ export function DocumentsPage() {
               {item.received > 0 && `${formatBytes(item.received)} já enviados`}
             </span>
             {!item.uncertain && (
-              <button className="btn btn-sm" onClick={() => fileInput.current?.click()}>
-                Selecionar arquivo
-              </button>
+              <>
+                <input
+                  id={item.key}
+                  className="sr-only"
+                  type="file"
+                  onChange={(event) => onFile(event, item.key)}
+                />
+                <label className="btn btn-sm" htmlFor={item.key}>
+                  Selecionar arquivo
+                </label>
+              </>
             )}
             <button
               className="btn btn-ghost btn-sm"

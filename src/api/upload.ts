@@ -155,6 +155,7 @@ export class DocumentUpload {
     /** Sem o perfil carregado, é consultado no início do envio. */
     private user: string | undefined,
     private mode: Compression,
+    private resumeKey?: string,
   ) {}
 
   private get path() {
@@ -237,6 +238,8 @@ export class DocumentUpload {
       file.lastModified,
     ]
     this.key = keyPrefix + (await sha256(JSON.stringify(identity)))
+    if (this.resumeKey && this.key !== this.resumeKey)
+      throw new Error('Selecione o arquivo original para continuar o envio.')
     await this.creating?.catch(() => {})
     signal.throwIfAborted()
     const saved = sessionStorage.getItem(this.key)

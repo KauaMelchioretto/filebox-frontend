@@ -157,9 +157,9 @@ describe('DocumentsPage › envio', () => {
     return calls
   }
 
-  async function choose() {
+  async function choose(label = 'Enviar arquivo') {
     await userEvent.selectOptions(await screen.findByRole('combobox'), 'identity')
-    fireEvent.change(screen.getByLabelText('Enviar arquivo'), {
+    fireEvent.change(screen.getByLabelText(label), {
       target: {
         files: [
           new NodeFile(['a,b'], 'dados.csv', { type: 'text/csv', lastModified: 1 }),
@@ -412,16 +412,30 @@ describe('DocumentsPage › envio', () => {
       renderPage(undefined, me)
       expect(await screen.findByText(text)).toBeInTheDocument()
       expect(screen.getByText('3 B já enviados')).toBeInTheDocument()
-      const picker = vi.spyOn(HTMLInputElement.prototype, 'click')
-      await click('Selecionar arquivo')
-      expect(picker).toHaveBeenCalledOnce()
-      await choose()
+      await choose('Selecionar arquivo')
       expect(
         await screen.findByText('“dados.csv” enviado com sucesso.'),
       ).toBeInTheDocument()
       expect(calls).not.toContain('POST ')
       expect(calls).not.toContain('PUT /abc/chunks/0')
       expect(screen.queryByText(text)).not.toBeInTheDocument()
+    })
+
+    it('não cria outro envio ao selecionar um arquivo diferente para retomar', async () => {
+      vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
+      interrupt()
+      const calls = serve({
+        'GET /abc': () => Response.json(session),
+        'POST ': () => Response.json({ ...session, id: 'novo' }),
+      })
+      renderPage(undefined, me)
+      await screen.findByText(text)
+      fireEvent.change(screen.getByLabelText('Selecionar arquivo'), {
+        target: { files: [new NodeFile(['abc'], 'outro.csv', { lastModified: 2 })] },
+      })
+      expect(await screen.findByRole('alert')).toHaveTextContent(/arquivo original/i)
+      expect(calls).not.toContain('POST ')
+      expect(await screen.findByText(text)).toBeInTheDocument()
     })
 
     it('descarta o envio também no servidor', async () => {
