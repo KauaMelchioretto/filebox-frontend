@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import type { ConvertPhase } from '../api/client'
+import type { ConvertedFile, ConvertPhase } from '../api/client'
 import { api } from '../api/endpoints'
 import { ApiError } from '../api/errors'
-import type { ConversionFormat } from '../api/types'
+import type { ConversionFormat, SheetList } from '../api/types'
 import { ConvertPage } from './ConvertPage'
 
 const formats: ConversionFormat[] = [
@@ -127,5 +127,107 @@ describe('ConvertPage', () => {
         'Não foi possível converter: o arquivo está corrompido ou não corresponde à extensão.',
       ),
     ).toBeInTheDocument()
+  })
+
+  describe('XLSX para CSV', () => {
+    const xlsxFormats: ConversionFormat[] = [
+      ...formats,
+      { source: 'xlsx', target: 'csv', max_bytes: 2 << 20, available: true },
+    ]
+    const one: SheetList = { sheets: [{ index: 0, name: 'Resumo' }], hidden_sheets: 1 }
+    const several: SheetList = {
+      sheets: [
+        { index: 0, name: 'Janeiro' },
+        { index: 3, name: 'Abril' },
+      ],
+      hidden_sheets: 0,
+    }
+
+    async function pick(...names: string[]) {
+      renderPage(xlsxFormats)
+      const input = await screen.findByLabelText('Arquivo para converter')
+      await vi.waitFor(() => expect(input).toBeEnabled())
+      for (const name of names) await userEvent.upload(input, file(name))
+      return input
+    }
+
+    function convertsTo(result: ConvertedFile) {
+      return vi
+        .spyOn(api, 'convertFile')
+        .mockReturnValue({ promise: Promise.resolve(result), abort: vi.fn() })
+    }
+
+    it('usa a única aba visível e mostra os avisos do resultado', async () => {
+      vi.spyOn(api, 'fileSheets').mockResolvedValue(one)
+      const convert = convertsTo({
+        blob: new Blob(['a,b']),
+        name: 'vendas.csv',
+        warnings: ['formatting_lost', 'formula_text_escaped'],
+      })
+      await pick('vendas.xlsx')
+      expect(await screen.findByText(/perde a formatação/)).toHaveTextContent(
+        'Uma aba oculta fica de fora.',
+      )
+      expect(screen.queryByLabelText('Aba')).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Converter' }))
+      expect(convert).toHaveBeenCalledWith(
+        expect.any(File),
+        'csv',
+        expect.any(Function),
+        0,
+      )
+      const warnings = await screen.findByRole('list', { name: 'Avisos da conversão' })
+      expect(warnings).toHaveTextContent(/apóstrofo na frente/)
+    })
+
+    it('pede a aba quando há várias', async () => {
+      vi.spyOn(api, 'fileSheets').mockResolvedValue(several)
+      const convert = convertsTo({ blob: new Blob(['a']), name: null })
+      await pick('vendas.xlsx')
+      const select = await screen.findByLabelText('Aba')
+      const button = screen.getByRole('button', { name: 'Converter' })
+      expect(button).toBeDisabled()
+      await userEvent.selectOptions(select, 'Abril')
+      await userEvent.click(button)
+      expect(convert.mock.lastCall?.[3]).toBe(3)
+    })
+
+    it('recusa quando só há abas ocultas', async () => {
+      vi.spyOn(api, 'fileSheets').mockResolvedValue({ sheets: [], hidden_sheets: 2 })
+      await pick('vendas.xlsx')
+      expect(await screen.findByRole('alert')).toHaveTextContent(/não tem aba visível/)
+      expect(screen.getByRole('button', { name: 'Converter' })).toBeDisabled()
+    })
+
+    it('permite ler as abas de novo depois de uma falha', async () => {
+      vi.spyOn(api, 'fileSheets')
+        .mockRejectedValueOnce(new ApiError({ status: 0, code: 'network' }))
+        .mockResolvedValue(one)
+      await pick('vendas.xlsx')
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Ler as abas de novo' }),
+      )
+      await vi.waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Converter' })).toBeEnabled(),
+      )
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('cancela a leitura anterior ao trocar o arquivo e ignora a resposta atrasada', async () => {
+      const replies: ((list: SheetList) => void)[] = []
+      const read = vi
+        .spyOn(api, 'fileSheets')
+        .mockImplementation(() => new Promise((resolve) => replies.push(resolve)))
+      const input = await pick('primeira.xlsx', 'segunda.xlsx')
+      expect(read.mock.calls[0]?.[1]?.aborted).toBe(true)
+      expect(read.mock.calls[1]?.[1]?.aborted).toBe(false)
+      await act(async () => replies[1]!(several))
+      await act(async () => replies[0]!(one))
+      expect(screen.getByLabelText('Aba')).toBeInTheDocument()
+
+      await userEvent.upload(input, file('dados.csv'))
+      expect(screen.queryByLabelText('Aba')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Converter' })).toBeEnabled()
+    })
   })
 })
