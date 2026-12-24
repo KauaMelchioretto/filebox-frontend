@@ -7,7 +7,9 @@ import { ApiError } from '../api/errors'
 import { LoginPage } from './LoginPage'
 import { validateLogin } from '../validation'
 
-function setup(login: AuthValue['login'] = vi.fn().mockResolvedValue(undefined)) {
+function setup(
+  login: AuthValue['login'] = vi.fn().mockResolvedValue({ status: 'authenticated' }),
+) {
   const value: AuthValue = {
     token: null,
     me: null,
