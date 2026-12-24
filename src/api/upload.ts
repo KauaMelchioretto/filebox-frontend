@@ -90,6 +90,20 @@ async function lockedUploads(): Promise<Set<string | undefined>> {
   return new Set(state?.held?.map((lock) => lock.name))
 }
 
+// A consulta só serve para listar os avisos. Para operar na sessão é preciso
+// receber a trava, sem aguardar outra aba terminar o envio.
+function acquireUpload(id: string): Promise<(() => void) | null> {
+  if (!navigator.locks) return Promise.resolve(() => {})
+  return new Promise((resolve, reject) => {
+    navigator.locks
+      .request(lockName(id), { ifAvailable: true }, (lock) => {
+        if (!lock) return resolve(null)
+        return new Promise<void>((release) => resolve(release))
+      })
+      .catch(reject)
+  })
+}
+
 function forget(key: string, id: string | undefined) {
   const saved = sessionStorage.getItem(key)
   // Outro envio do mesmo arquivo pode já ter gravado a própria sessão.
@@ -130,14 +144,23 @@ export async function findInterrupted(
 }
 
 export async function discardInterrupted(item: InterruptedUpload) {
-  const { key, id, completing } = item
-  forget(key, id)
-  if (item.uncertain || (await lockedUploads()).has(lockName(id))) return
+  forget(item.key, item.id)
+  if (!item.uncertain) await deleteSession(item)
+}
+
+async function deleteSession(
+  { id, completing }: Pick<Checkpoint, 'id' | 'completing'>,
+  held?: () => void,
+) {
+  const release = held ?? (await acquireUpload(id))
+  if (!release) return
   try {
     await request('/v1/uploads/' + encodeURIComponent(id), { method: 'DELETE' })
   } catch (err) {
     if (completing) throw new Error(uncertain)
     if (!(err instanceof ApiError && err.status === 404)) throw err
+  } finally {
+    release()
   }
 }
 
@@ -167,20 +190,30 @@ export class DocumentUpload {
     sessionStorage.setItem(this.key, JSON.stringify(checkpoint))
   }
 
-  private lock() {
-    if (this.unlock || !navigator.locks) return
-    const released = new Promise<void>((resolve) => (this.unlock = resolve))
-    void navigator.locks.request(lockName(this.checkpoint!.id), () => released)
+  private async lock(id: string, signal?: AbortSignal) {
+    if (this.unlock) return
+    const release = await acquireUpload(id)
+    if (signal?.aborted) {
+      release?.()
+      signal.throwIfAborted()
+    }
+    if (!release) {
+      this.checkpoint = undefined
+      throw new Error('Este envio já está em andamento em outra aba.')
+    }
+    this.unlock = release
   }
 
   /** Deixa outra aba, ou um novo login, continuar este envio. */
-  release() {
+  async release() {
+    if (this.creating) await this.creating.catch(() => {})
     this.unlock?.()
     this.unlock = undefined
   }
 
   private clear() {
-    this.release()
+    this.unlock?.()
+    this.unlock = undefined
     forget(this.key, this.checkpoint?.id)
     this.checkpoint = undefined
   }
@@ -198,6 +231,8 @@ export class DocumentUpload {
     const session = await retryLimited(signal, () =>
       request<Session>('/v1/uploads', { method: 'POST', body }),
     )
+    // Mesmo se o usuário pausou durante o POST, a sessão pertence a esta aba.
+    await this.lock(session.id)
     const { user } = this
     this.save({ id: session.id, encoding, name: file.name, user, api: apiBase() })
     return session
@@ -208,15 +243,10 @@ export class DocumentUpload {
     // que a tela o liste como envio interrompido.
     if (this.creating) await this.creating.catch(() => {})
     if (!this.checkpoint) return
-    const { path, checkpoint } = this
+    const { checkpoint, unlock } = this
+    this.unlock = undefined
     this.clear()
-    try {
-      await request(path, { method: 'DELETE' })
-    } catch (err) {
-      // Sem a resposta de /complete, o documento pode ter sido gravado.
-      if (checkpoint.completing) throw new Error(uncertain)
-      if (!(err instanceof ApiError && err.status === 404)) throw err
-    }
+    await deleteSession(checkpoint, unlock)
   }
 
   async send(
@@ -243,7 +273,12 @@ export class DocumentUpload {
     await this.creating?.catch(() => {})
     signal.throwIfAborted()
     const saved = sessionStorage.getItem(this.key)
-    if (saved) this.checkpoint = JSON.parse(saved)
+    const checkpoint = this.checkpoint ?? (saved && (JSON.parse(saved) as Checkpoint))
+    if (checkpoint) {
+      await this.lock(checkpoint.id, signal)
+      signal.throwIfAborted()
+      this.checkpoint = checkpoint
+    }
     const read = async (offset: number) => {
       signal.throwIfAborted()
       const data = await file.slice(offset, offset + blockSize).arrayBuffer()
@@ -286,7 +321,6 @@ export class DocumentUpload {
         }
         signal.throwIfAborted()
       }
-      this.lock()
       const { encoding } = this.checkpoint!
       const { chunk_size, next_index, received_bytes } = session
       if (!Number.isSafeInteger(chunk_size) || chunk_size < 1)

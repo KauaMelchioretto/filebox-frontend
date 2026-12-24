@@ -504,7 +504,16 @@ describe('DocumentsPage › envio', () => {
       vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [] })
       interrupt()
       const held: { name: string }[] = []
-      vi.stubGlobal('navigator', { locks: { query: async () => ({ held }) } })
+      vi.stubGlobal('navigator', {
+        locks: {
+          query: async () => ({ held }),
+          request: async (
+            _: string,
+            options: LockOptions,
+            run: LockGrantedCallback<void>,
+          ) => (options.ifAvailable ? run(null) : new Promise(() => {})),
+        },
+      })
       const calls = serve({ 'GET /abc': () => Response.json(session) })
       const first = renderPage(undefined, me)
       await screen.findByText(text)
@@ -528,9 +537,9 @@ describe('DocumentsPage › envio', () => {
       const held = new Set<string>()
       const locks = {
         query: async () => ({ held: [...held].map((name) => ({ name })) }),
-        request: async (name: string, run: () => Promise<void>) => {
+        request: async (name: string, _: LockOptions, run: LockGrantedCallback<void>) => {
           held.add(name)
-          await run()
+          await run({ name, mode: 'exclusive' })
           held.delete(name)
         },
       }

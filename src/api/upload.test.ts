@@ -236,3 +236,54 @@ it('avisa ao cancelar sem conexão após perder a confirmação', async () => {
   await expect(upload.send(signal, vi.fn())).rejects.toMatchObject({ code: 'network' })
   await expect(upload.cancel()).rejects.toThrow('Confira a lista')
 })
+
+it('mantém a trava se a pausa ocorrer durante a criação da sessão', async () => {
+  let created!: (res: Response) => void
+  const fetch = vi.fn(() => new Promise<Response>((resolve) => (created = resolve)))
+  vi.stubGlobal('fetch', fetch)
+  const held = new Set<string>()
+  vi.stubGlobal('navigator', {
+    locks: {
+      async request(name: string, _: LockOptions, run: LockGrantedCallback<void>) {
+        held.add(name)
+        await run({ name, mode: 'exclusive' })
+        held.delete(name)
+      },
+    },
+  })
+  const active = new AbortController()
+  const upload = new DocumentUpload(file, 'user', 'identity')
+  const pending = upload.send(active.signal, vi.fn()).catch((err: unknown) => err)
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  active.abort()
+  created(json(session))
+  expect(await pending).toBe(active.signal.reason)
+  expect([...held]).toEqual(['filebox.upload.abc'])
+  await upload.release()
+  expect(held.size).toBe(0)
+})
+
+it('não retoma nem cancela a sessão que outra aba está usando', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json({ ...session, chunk_size: 128 }))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(json({ ...session, chunk_size: 128 }))
+    .mockRejectedValue(new Error('offline'))
+  vi.stubGlobal('fetch', fetch)
+  await expect(
+    new DocumentUpload(file, 'user', 'identity').send(signal, vi.fn()),
+  ).rejects.toMatchObject({ code: 'network' })
+  vi.stubGlobal('navigator', {
+    locks: {
+      query: async () => ({ held: [{ name: 'filebox.upload.abc' }] }),
+      request: async (_: string, options: LockOptions, run: LockGrantedCallback<void>) =>
+        options.ifAvailable ? run(null) : new Promise(() => {}),
+    },
+  })
+  const copy = new DocumentUpload(file, 'user', 'identity')
+  await expect(copy.send(signal, vi.fn())).rejects.toThrow(/outra aba/)
+  await copy.cancel()
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(sessionStorage.length).toBe(1)
+})
