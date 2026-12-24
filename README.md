@@ -8,8 +8,8 @@ Construído com React, TypeScript (strict) e Vite. O contrato da API (OpenAPI 0.
 
 - Cadastro com código de convite (exibe a chave de recuperação uma única vez), login e logout.
 - Recuperação de acesso com a chave de recuperação.
-- Documentos: listagem (tamanho, tamanho armazenado, compressão, data), uso e cota, envio com
-  barra de progresso (aviso de "deduplicado"), download via ticket e exclusão com confirmação.
+- Documentos: listagem, cota, envio retomável com compactação local e progresso, aviso de
+  deduplicação, download via ticket e exclusão com confirmação.
 - Conta: troca de senha e geração de nova chave de recuperação.
 - Administração (somente `role == admin`): convites (criar, listar, revogar) e usuários (cota de documentos).
 
@@ -29,6 +29,34 @@ cp .env.example .env   # Windows: copy .env.example .env
 | Variável            | Descrição                                    | Padrão                  |
 | ------------------- | -------------------------------------------- | ----------------------- |
 | `VITE_API_BASE_URL` | URL base da API do Filebox, sem barra final. | `http://localhost:8080` |
+
+## Envio de documentos
+
+Em **Documentos**, escolha a compactação antes de selecionar o arquivo.
+
+- **Compactação automática** testa o primeiro bloco de até 4 MiB e usa Zstd se a redução
+  ultrapassar 2%. Se o compressor falhar nessa etapa, envia o original.
+- **Compactar com Zstd** usa o nível 3 em um Web Worker. Cada bloco gera um quadro
+  independente, sem carregar todo o arquivo na memória.
+- **Sem compactação local** envia os bytes originais. O servidor continua compactando
+  para armazenamento. Arquivos vazios também usam esse modo.
+
+O navegador inicia uma sessão em `/v1/uploads` com nome, tipo e tamanho originais.
+Cada parte respeita o limite informado pela API e leva o SHA-256 dos bytes transmitidos.
+A finalização envia o SHA-256 do arquivo original para validação antes da gravação.
+A conversão avulsa continua usando o envio direto para `/v1/convert`.
+
+O envio continua ao trocar de tela dentro do Filebox. Fechar ou recarregar a aba o interrompe.
+Use **Pausar** e **Retomar** durante o envio ou **Retomar** após uma falha de rede.
+Após recarregar a página, a tela Documentos avisa quais envios foram interrompidos.
+Selecione novamente o mesmo arquivo, na mesma aba e conta, para continuar, ou use
+**Descartar**.
+O navegador recupera o identificador da sessão e a codificação em `sessionStorage`,
+consulta o progresso no servidor e reprocessa os blocos locais para calcular o hash.
+Só transmite as partes pendentes. A retomada depende de uma sessão ativa no backend
+(até 30 minutos de inatividade e sem reiniciar o servidor). Se a sessão já tiver
+expirado, o envio recomeça do início. Após um novo login, a retomada continua valendo.
+**Cancelar** descarta o progresso local e solicita a exclusão da sessão no servidor.
 
 ## Scripts
 

@@ -2,10 +2,8 @@ import {
   apiBase,
   convertFile,
   request,
-  uploadFile,
   type ConvertHandle,
   type ConvertPhase,
-  type UploadHandle,
 } from './client'
 import type {
   AdminUser,
@@ -44,8 +42,6 @@ export const api = {
   listDocuments: () => request<{ items: DocumentItem[] }>('/v1/documents'),
   deleteDocument: (id: string) =>
     request<void>(`/v1/documents/${id}`, { method: 'DELETE' }),
-  uploadDocument: (file: File, onProgress: (fraction: number) => void): UploadHandle =>
-    uploadFile<DocumentItem>(file, onProgress),
   downloadTicket: (id: string) =>
     request<DownloadTicket>(`/v1/documents/${id}/download-ticket`, { method: 'POST' }),
 

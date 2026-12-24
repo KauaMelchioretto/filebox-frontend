@@ -74,8 +74,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const refreshMe = useCallback(async () => {
-    setMe(await api.me())
-  }, [])
+    const profile = await api.me()
+    if (token && token === tokenStore.get()) setMe(profile)
+  }, [token])
 
   const value = useMemo<AuthValue>(
     () => ({ token, me, loading, login, logout, refreshMe }),

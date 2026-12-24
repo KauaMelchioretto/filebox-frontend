@@ -575,6 +575,21 @@ input[type='file']:focus-visible + label {
 
 /* ---------- Envio ---------- */
 
+.upload-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+}
+.upload-actions select {
+  width: auto;
+  max-width: 100%;
+}
+.upload-actions .muted {
+  margin-right: auto;
+}
 .upload {
   display: flex;
   flex-direction: column;
@@ -592,6 +607,11 @@ input[type='file']:focus-visible + label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.upload-note {
+  margin: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }
 .upload-pct {
   font-family: var(--mono);

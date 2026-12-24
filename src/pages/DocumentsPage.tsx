@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useState, type ChangeEvent } from 'react'
 import { api, downloadDocument } from '../api/endpoints'
 import { ApiError, errorMessage } from '../api/errors'
 import type { Conversion, ConversionTarget, DocumentItem } from '../api/types'
+import type { Compression } from '../api/upload'
 import { useAuth } from '../auth/AuthContext'
+import { useUploads } from '../uploads/UploadContext'
 import { Alert } from '../components/ui'
 import { DocumentsTable } from '../components/DocumentsTable'
 import { Icon } from '../components/icons'
@@ -34,12 +36,11 @@ export function DocumentsPage() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
-  const [uploading, setUploading] = useState<{ name: string; progress: number } | null>(
-    null,
-  )
+  const [compression, setCompression] = useState<Compression>('auto')
+  const uploads = useUploads()
+  const { file: uploading, progress, paused, revision, dismiss } = uploads
   const [conversions, setConversions] = useState<ConversionEntry[]>([])
   const [pollTick, setPollTick] = useState(0)
-  const fileInput = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
     try {
@@ -53,7 +54,7 @@ export function DocumentsPage() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load()
-  }, [load])
+  }, [load, revision])
 
   const activeIds = conversions
     .filter((c) => isActive(c.job))
@@ -100,9 +101,15 @@ export function DocumentsPage() {
     }
   }, [activeIds, pollTick, load, refreshMe])
 
-  async function onConvert(doc: DocumentItem, target: ConversionTarget) {
+  function clearMessages() {
     setError(null)
     setNotice(null)
+    // O motivo de um envio pausado continua visível.
+    if (!uploading) dismiss()
+  }
+
+  async function onConvert(doc: DocumentItem, target: ConversionTarget) {
+    clearMessages()
     try {
       const job = await api.createConversion(doc.id, target)
       setConversions((prev) => [
@@ -125,29 +132,12 @@ export function DocumentsPage() {
     }
   }
 
-  async function onFile(e: ChangeEvent<HTMLInputElement>) {
+  function onFile(e: ChangeEvent<HTMLInputElement>, resumeKey?: string) {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    setError(null)
-    setNotice(null)
-    setUploading({ name: file.name, progress: 0 })
-    try {
-      const handle = api.uploadDocument(file, (p) =>
-        setUploading({ name: file.name, progress: p }),
-      )
-      const doc = (await handle.promise) as DocumentItem
-      setNotice(
-        doc.deduplicated
-          ? `“${doc.name}” enviado (deduplicado: o conteúdo já existia e não ocupou espaço extra).`
-          : `“${doc.name}” enviado com sucesso.`,
-      )
-      await Promise.all([load(), refreshMe()])
-    } catch (err) {
-      setError(errorMessage(err))
-    } finally {
-      setUploading(null)
-    }
+    clearMessages()
+    uploads.start(file, compression, resumeKey)
   }
 
   async function onDownload(doc: DocumentItem) {
@@ -163,8 +153,7 @@ export function DocumentsPage() {
   }
 
   async function onDelete(doc: DocumentItem) {
-    setError(null)
-    setNotice(null)
+    clearMessages()
     setBusyId(doc.id)
     try {
       await api.deleteDocument(doc.id)
@@ -178,7 +167,9 @@ export function DocumentsPage() {
   }
 
   const usage = me?.usage
-  const pct = uploading ? Math.round(uploading.progress * 100) : 0
+  const pct = uploading?.size
+    ? Math.floor((100 * progress.processed) / uploading.size)
+    : 0
   const usedPct =
     usage && usage.quota_bytes > 0
       ? Math.min(100, Math.round((usage.stored_bytes / usage.quota_bytes) * 100))
@@ -189,21 +180,32 @@ export function DocumentsPage() {
     <>
       <div className="page-head">
         <h1>Documentos</h1>
-        <input
-          ref={fileInput}
-          type="file"
-          className="sr-only"
-          id="file-upload"
-          onChange={onFile}
-          disabled={uploading !== null}
-        />
-        <label
-          htmlFor="file-upload"
-          className={`btn btn-primary${uploading ? ' is-disabled' : ''}`}
-        >
-          <Icon name="upload" />
-          Enviar arquivo
-        </label>
+        <div className="upload-actions">
+          <select
+            aria-label="Compactação no navegador"
+            value={compression}
+            disabled={!!uploading}
+            onChange={(e) => setCompression(e.target.value as Compression)}
+          >
+            <option value="auto">Compactação automática</option>
+            <option value="zstd">Compactar com Zstd</option>
+            <option value="identity">Sem compactação local</option>
+          </select>
+          <input
+            type="file"
+            className="sr-only"
+            id="file-upload"
+            onChange={(event) => onFile(event)}
+            disabled={uploading !== null}
+          />
+          <label
+            htmlFor="file-upload"
+            className={`btn btn-primary${uploading ? ' is-disabled' : ''}`}
+          >
+            <Icon name="upload" />
+            Enviar arquivo
+          </label>
+        </div>
       </div>
 
       {usage && me && (
@@ -261,14 +263,87 @@ export function DocumentsPage() {
       {uploading && (
         <section className="card upload" aria-label="Envio em andamento">
           <div className="upload-row">
-            <span className="upload-name">Enviando {uploading.name}</span>
+            <span className="upload-name" role="status">
+              {paused ? 'Pausado' : progress.phase} · {uploading.name}
+            </span>
             <span className="upload-pct">{pct}%</span>
           </div>
           <progress max={100} value={pct} aria-label="Progresso do envio" />
+          <div className="upload-actions">
+            <span className="muted">
+              {formatBytes(progress.sent)} enviados{' '}
+              {progress.encoding === 'zstd' && 'com Zstd'} · Original{' '}
+              {formatBytes(uploading.size)}
+            </span>
+            {paused ? (
+              <button className="btn btn-sm" onClick={uploads.resume}>
+                Retomar
+              </button>
+            ) : (
+              progress.phase !== 'Finalizando' && (
+                <button className="btn btn-sm" onClick={uploads.pause}>
+                  Pausar
+                </button>
+              )
+            )}
+            {(paused || progress.phase !== 'Finalizando') && (
+              <button className="btn btn-ghost btn-sm" onClick={uploads.cancel}>
+                Cancelar
+              </button>
+            )}
+          </div>
         </section>
       )}
 
+      {uploads.interrupted.map((item) => (
+        <section key={item.key} className="card upload" aria-label="Envio interrompido">
+          <p className="upload-note" role="status">
+            {item.uncertain ? (
+              <>
+                O envio de “{item.name}” foi interrompido na finalização. Confira a lista
+                antes de reenviar.
+              </>
+            ) : (
+              <>
+                O envio de “{item.name}” foi interrompido. Selecione o mesmo arquivo para
+                continuar.
+              </>
+            )}
+          </p>
+          <div className="upload-actions">
+            <span className="muted">
+              {item.received > 0 && `${formatBytes(item.received)} já enviados`}
+            </span>
+            {!item.uncertain && (
+              <>
+                <input
+                  id={item.key}
+                  className="sr-only"
+                  type="file"
+                  onChange={(event) => onFile(event, item.key)}
+                />
+                <label className="btn btn-sm" htmlFor={item.key}>
+                  Selecionar arquivo
+                </label>
+              </>
+            )}
+            <button
+              className="btn btn-ghost btn-sm"
+              onClick={() => uploads.discard(item)}
+            >
+              {item.uncertain ? 'Entendi' : 'Descartar'}
+            </button>
+          </div>
+        </section>
+      ))}
+
       {error && <Alert onClose={() => setError(null)}>{error}</Alert>}
+      {uploads.error && <Alert onClose={dismiss}>{uploads.error}</Alert>}
+      {uploads.notice && (
+        <Alert kind="success" onClose={dismiss}>
+          {uploads.notice}
+        </Alert>
+      )}
       {notice && (
         <Alert kind="success" onClose={() => setNotice(null)}>
           {notice}

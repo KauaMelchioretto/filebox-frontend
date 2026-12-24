@@ -20,7 +20,8 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
   onUnauthorized = handler
 }
 
-function handleUnauthorized() {
+function handleUnauthorized(token: string | null) {
+  if (token !== tokenStore.get()) return
   tokenStore.clear()
   onUnauthorized?.()
 }
@@ -44,17 +45,15 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     Accept: 'application/json, application/problem+json',
   }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
-  if (auth) {
-    const token = tokenStore.get()
-    if (token) headers.Authorization = `Bearer ${token}`
-  }
+  const token = auth ? tokenStore.get() : null
+  if (token) headers.Authorization = `Bearer ${token}`
 
   let res: Response
   try {
     res = await fetch(`${apiBase()}${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: JSON.stringify(body),
       signal,
     })
   } catch (e) {
@@ -70,61 +69,62 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
       payload = undefined
     }
     const err = problemFrom(payload, res.status, parseRetryAfter(res))
-    if (res.status === 401 && auth) handleUnauthorized()
+    if (res.status === 401 && auth) handleUnauthorized(token)
     throw err
   }
 
   if (res.status === 204) return undefined as T
-  const text = await res.text()
-  return (text ? JSON.parse(text) : undefined) as T
+  try {
+    const text = await res.text()
+    return (text ? JSON.parse(text) : undefined) as T
+  } catch (err) {
+    // A conexão também pode cair depois de receber os cabeçalhos de sucesso.
+    if (signal?.aborted) throw err
+    throw new ApiError({ status: 0, code: 'network' })
+  }
 }
 
-export interface UploadHandle {
-  promise: Promise<unknown>
-  abort: () => void
-}
-
-/** Envia o arquivo como corpo bruto (XMLHttpRequest, para expor o progresso). */
-export function uploadFile<T>(
-  file: File,
-  onProgress: (fraction: number) => void,
-): UploadHandle {
+/** Envia uma parte. Usa XMLHttpRequest para informar os bytes transmitidos. */
+export function putChunk<T>(
+  path: string,
+  bytes: Uint8Array<ArrayBuffer>,
+  sha256: string,
+  signal: AbortSignal,
+  onProgress: (loaded: number) => void,
+): Promise<T> {
   const xhr = new XMLHttpRequest()
-  const promise = new Promise<T>((resolve, reject) => {
-    xhr.open('POST', `${apiBase()}/v1/documents?name=${encodeURIComponent(file.name)}`)
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => xhr.abort()
+    const network = () => reject(new ApiError({ status: 0, code: 'network' }))
+    xhr.open('PUT', `${apiBase()}${path}`)
     const token = tokenStore.get()
     if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
-    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
     xhr.setRequestHeader('Accept', 'application/json, application/problem+json')
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total)
-    }
-    xhr.onerror = () => reject(new ApiError({ status: 0, code: 'network' }))
-    xhr.onabort = () => reject(new DOMException('Envio cancelado', 'AbortError'))
+    xhr.setRequestHeader('X-Chunk-SHA256', sha256)
+    xhr.upload.onprogress = (e) => onProgress(e.loaded)
+    xhr.onerror = network
+    xhr.onabort = () => reject(signal.reason)
+    xhr.onloadend = () => signal.removeEventListener('abort', abort)
     xhr.onload = () => {
       let payload: unknown
       try {
-        payload = xhr.responseText ? JSON.parse(xhr.responseText) : undefined
+        payload = JSON.parse(xhr.responseText)
       } catch {
         payload = undefined
       }
       if (xhr.status >= 200 && xhr.status < 300) {
-        onProgress(1)
-        resolve(payload as T)
+        if (payload) resolve(payload as T)
+        else network()
         return
       }
       const retry = Number(xhr.getResponseHeader('Retry-After'))
-      const err = problemFrom(
-        payload,
-        xhr.status,
-        Number.isFinite(retry) && retry > 0 ? retry : undefined,
-      )
-      if (xhr.status === 401) handleUnauthorized()
-      reject(err)
+      if (xhr.status === 401) handleUnauthorized(token)
+      reject(problemFrom(payload, xhr.status, retry > 0 ? retry : undefined))
     }
-    xhr.send(file)
+    signal.addEventListener('abort', abort, { once: true })
+    xhr.send(bytes)
   })
-  return { promise, abort: () => xhr.abort() }
 }
 
 export type ConvertPhase = 'upload' | 'convert' | 'download'
@@ -198,7 +198,7 @@ export function convertFile(
         payload = undefined
       }
       const retry = Number(xhr.getResponseHeader('Retry-After'))
-      if (xhr.status === 401) handleUnauthorized()
+      if (xhr.status === 401) handleUnauthorized(token)
       reject(
         problemFrom(
           payload,
