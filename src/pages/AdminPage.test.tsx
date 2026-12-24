@@ -272,6 +272,56 @@ describe('AdminPage › ações', () => {
   })
 })
 
+describe('AdminPage › respostas atrasadas', () => {
+  it('mostra os documentos mesmo se a conta for ativada antes de a carga terminar', async () => {
+    const inactive: AdminUser = { ...maria, status: 'inactive' }
+    vi.spyOn(api, 'activateUser').mockResolvedValue(maria)
+    setup([admin, inactive])
+    let finish: (list: { items: AdminDocument[] }) => void = () => {}
+    vi.mocked(api.listUserDocuments).mockImplementation(
+      () => new Promise((resolve) => (finish = resolve)),
+    )
+    await click('Gerenciar maria')
+    await click('Ativar conta')
+    await confirm('Ativar conta')
+    expect(await screen.findByText(/Conta ativada/)).toBeInTheDocument()
+    await act(async () => finish({ items: [docA] }))
+
+    expect(screen.getByText(docA.id)).toBeInTheDocument()
+    expect(screen.queryByText('Carregando…')).not.toBeInTheDocument()
+    // A situação pedida antes da ativação não vale mais.
+    expect(screen.getByRole('button', { name: 'Inativar conta' })).toBeInTheDocument()
+  })
+
+  it('não fecha o detalhe de outra conta quando a exclusão termina', async () => {
+    let fail: (err: unknown) => void = () => {}
+    vi.spyOn(api, 'deleteUser').mockImplementation(
+      () => new Promise((_, reject) => (fail = reject)),
+    )
+    setup([
+      admin,
+      { ...maria, status: 'deleting' },
+      { ...maria, id: 'x', nickname: 'joao' },
+    ])
+    await click('Gerenciar maria')
+    await click('Tentar novamente')
+    await click('Voltar aos usuários')
+    await click('Gerenciar joao')
+    await click('Inativar conta')
+    await act(async () => fail(new ApiError({ status: 404, code: 'not_found' })))
+
+    expect(
+      screen.getByRole('dialog', { name: 'Inativar a conta “joao”?' }),
+    ).toBeInTheDocument()
+    await confirm('Cancelar')
+    await click('Voltar aos usuários')
+    expect(
+      screen.getByText('Conta “maria” excluída definitivamente.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('row', { name: /maria/ })).not.toBeInTheDocument()
+  })
+})
+
 describe('AdminPage › exclusão de conta', () => {
   const deleting: AdminUser = {
     ...maria,
@@ -361,6 +411,56 @@ describe('AdminPage › exclusão de conta', () => {
     unmount()
     await tick(5 * DELETION_POLL_MS)
     expect(api.getUser).toHaveBeenCalledTimes(2)
+  })
+
+  it('acompanha pela lista a exclusão que continua depois de sair do detalhe', async () => {
+    setup([admin, deleting])
+    await click('Gerenciar maria')
+    vi.useFakeTimers()
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar aos usuários' }))
+    const row = () => screen.queryByRole('row', { name: /maria/ })
+    const list = vi
+      .mocked(api.listUsers)
+      .mockReset()
+      .mockResolvedValueOnce({ items: [admin, deleting] })
+      .mockRejectedValueOnce(
+        new ApiError({ status: 429, code: 'too_many_requests', retryAfter: 5 }),
+      )
+      .mockResolvedValue({ items: [admin] })
+    await tick()
+    await tick()
+    expect(row()).toHaveTextContent('Em exclusão')
+    await tick()
+    expect(list).toHaveBeenCalledTimes(2)
+    await tick(5000 - DELETION_POLL_MS)
+
+    expect(row()).not.toBeInTheDocument()
+    expect(
+      screen.getByText('Conta “maria” excluída definitivamente.'),
+    ).toBeInTheDocument()
+    await tick(10 * DELETION_POLL_MS)
+    expect(list).toHaveBeenCalledTimes(3)
+  })
+
+  it('recarrega os convites quando a exclusão é aceita', async () => {
+    vi.spyOn(api, 'deleteUser').mockResolvedValue(deleting)
+    setup([admin, { ...maria, role: 'admin' }])
+    const invite = {
+      id: 'convite',
+      created_at: '2026-01-15T10:30:00Z',
+      expires_at: '2999-01-01T00:00:00Z',
+    }
+    vi.mocked(api.listInvites).mockResolvedValue({ items: [invite] })
+    await openMaria()
+    await click('Excluir conta')
+    vi.mocked(api.listInvites).mockResolvedValue({
+      items: [{ ...invite, revoked_at: '2026-01-16T10:30:00Z' }],
+    })
+    await userEvent.type(screen.getByLabelText('Digite maria para confirmar'), 'maria')
+    await confirm('Excluir conta')
+
+    expect(await screen.findByText('Revogado')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Revogar' })).not.toBeInTheDocument()
   })
 
   it('tenta novamente e pede a senha quando preciso', async () => {

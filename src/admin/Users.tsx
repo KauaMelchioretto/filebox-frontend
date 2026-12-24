@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api } from '../api/endpoints'
-import { errorMessage } from '../api/errors'
+import { ApiError, errorMessage } from '../api/errors'
 import type { AdminUser } from '../api/types'
 import { Alert } from '../components/ui'
 import { formatBytes } from '../format'
-import { UserDetail } from './UserDetail'
+import { DELETION_POLL_MS, UserDetail } from './UserDetail'
 import { mfaLabel, roleLabel, STATUS_LABEL } from './labels'
 
 function UserRow({
@@ -107,7 +107,12 @@ function UserRow({
   )
 }
 
-export function Users() {
+interface Props {
+  /** Uma conta entrou em exclusão ou deixou de existir. */
+  onDeletion: () => void
+}
+
+export function Users({ onDeletion }: Props) {
   const [items, setItems] = useState<AdminUser[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -115,6 +120,10 @@ export function Users() {
   const section = useRef<HTMLElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
   const lastSelected = useRef<string | null>(null)
+  const latest = useRef(items)
+  useEffect(() => {
+    latest.current = items
+  })
 
   useEffect(() => {
     api
@@ -131,15 +140,59 @@ export function Users() {
     ;(row ?? title.current)?.focus()
   }, [selected])
 
-  const update = useCallback((next: AdminUser) => {
-    setItems((cur) => cur?.map((x) => (x.id === next.id ? next : x)) ?? cur)
-  }, [])
+  const update = useCallback(
+    (next: AdminUser) => {
+      const before = latest.current?.find((x) => x.id === next.id)
+      if (next.status === 'deleting' && before?.status !== 'deleting') onDeletion()
+      setItems((cur) => cur?.map((x) => (x.id === next.id ? next : x)) ?? cur)
+    },
+    [onDeletion],
+  )
 
-  const remove = useCallback((gone: AdminUser) => {
-    setItems((cur) => cur?.filter((x) => x.id !== gone.id) ?? cur)
-    setSelected(null)
-    setNotice(`Conta “${gone.nickname}” excluída definitivamente.`)
-  }, [])
+  const remove = useCallback(
+    (gone: AdminUser) => {
+      if (gone.status !== 'deleting') onDeletion()
+      setItems((cur) => cur?.filter((x) => x.id !== gone.id) ?? cur)
+      setSelected((cur) => (cur === gone.id ? null : cur))
+      setNotice(`Conta “${gone.nickname}” excluída definitivamente.`)
+    },
+    [onDeletion],
+  )
+
+  // Com o detalhe aberto, é ele que acompanha a exclusão.
+  const watching =
+    selected === null && (items?.some((u) => u.status === 'deleting') ?? false)
+
+  useEffect(() => {
+    if (!watching) return
+    let stopped = false
+    let timer = 0
+    async function check() {
+      let wait = DELETION_POLL_MS
+      try {
+        const fresh = (await api.listUsers()).items
+        if (stopped) return
+        // Só as contas em exclusão: o resto pode ter mudado aqui durante a consulta.
+        for (const user of latest.current ?? []) {
+          if (user.status !== 'deleting') continue
+          const next = fresh.find((x) => x.id === user.id)
+          if (next) update(next)
+          else remove(user)
+        }
+      } catch (err) {
+        if (stopped) return
+        if (err instanceof ApiError && err.retryAfter) {
+          wait = Math.max(wait, err.retryAfter * 1000)
+        }
+      }
+      timer = window.setTimeout(check, wait)
+    }
+    timer = window.setTimeout(check, DELETION_POLL_MS)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
+  }, [watching, update, remove])
 
   const current = items?.find((u) => u.id === selected)
   if (current) {

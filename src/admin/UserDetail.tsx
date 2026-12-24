@@ -42,7 +42,9 @@ export function UserDetail({ user, onChange, onGone, onBack }: Props) {
   const [focusOn, setFocusOn] = useState<{ part: 'title' | 'docs' }>({ part: 'title' })
   const title = useRef<HTMLHeadingElement>(null)
   const docsTitle = useRef<HTMLHeadingElement>(null)
-  /** Descarta respostas pedidas antes da última alteração ou depois de sair da tela. */
+  /** Só vale a resposta da última carga, e nenhuma depois de sair da tela. */
+  const round = useRef(0)
+  /** Descarta os dados da conta pedidos antes da última alteração. */
   const version = useRef(0)
   const latest = useRef(user)
   useEffect(() => {
@@ -52,18 +54,21 @@ export function UserDetail({ user, onChange, onGone, onBack }: Props) {
   const deleting = status === 'deleting'
 
   const load = useCallback(async () => {
-    version.current += 1
+    round.current += 1
+    const current = round.current
     const asked = version.current
     const [account, list] = await Promise.allSettled([
       api.getUser(id),
       api.listUserDocuments(id),
     ])
-    if (asked !== version.current) return
-    if (account.status === 'fulfilled') onChange(account.value)
-    else if (isStatus(account.reason, 404)) {
-      onGone(latest.current)
-      return
-    } else setError(errorMessage(account.reason))
+    if (current !== round.current) return
+    if (asked === version.current) {
+      if (account.status === 'fulfilled') onChange(account.value)
+      else if (isStatus(account.reason, 404)) {
+        onGone(latest.current)
+        return
+      } else setError(errorMessage(account.reason))
+    }
     if (list.status === 'fulfilled') {
       setDocs(list.value.items)
       setDocsError(null)
@@ -74,7 +79,7 @@ export function UserDetail({ user, onChange, onGone, onBack }: Props) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load()
     return () => {
-      version.current += 1
+      round.current += 1
     }
   }, [load])
 

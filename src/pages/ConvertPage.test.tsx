@@ -213,6 +213,68 @@ describe('ConvertPage', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     })
 
+    it('lê de novo a planilha salva no mesmo arquivo', async () => {
+      vi.spyOn(api, 'fileSheets')
+        .mockRejectedValueOnce(new ApiError({ status: 422, code: 'password_protected' }))
+        .mockResolvedValue(one)
+      renderPage(xlsxFormats)
+      const input = await screen.findByLabelText('Arquivo para converter')
+      await vi.waitFor(() => expect(input).toBeEnabled())
+      // Como o navegador, `upload` não dispara `change` se a seleção for a mesma.
+      const same = file('vendas.xlsx')
+      await userEvent.upload(input, same)
+      expect(await screen.findByRole('alert')).toHaveTextContent(/protegida por senha/)
+      await userEvent.upload(input, same)
+      await vi.waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Converter' })).toBeEnabled(),
+      )
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    /** O jsdom não implementa `Blob.arrayBuffer`. */
+    function onDisk(name: string, arrayBuffer: () => Promise<ArrayBuffer>) {
+      return Object.assign(file(name), { slice: () => ({ arrayBuffer }) as Blob })
+    }
+
+    it('pede para escolher de novo o arquivo que mudou no disco', async () => {
+      const unreadable = (name: string) =>
+        onDisk(name, () => Promise.reject(new DOMException('', 'NotReadableError')))
+      const network = new ApiError({ status: 0, code: 'network' })
+      const changed = 'O arquivo mudou no disco. Escolha-o de novo.'
+      const read = vi.spyOn(api, 'fileSheets').mockResolvedValueOnce(one)
+      vi.spyOn(api, 'convertFile').mockImplementation(() => ({
+        promise: Promise.reject(network),
+        abort: vi.fn(),
+      }))
+      const input = await pick()
+      await userEvent.upload(input, unreadable('vendas.xlsx'))
+      const button = screen.getByRole('button', { name: 'Converter' })
+      await vi.waitFor(() => expect(button).toBeEnabled())
+      await userEvent.click(button)
+      expect(await screen.findByText(changed)).toBeInTheDocument()
+
+      read.mockRejectedValue(network)
+      await userEvent.upload(input, unreadable('outra.xlsx'))
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Ler as abas de novo' }),
+      )
+      expect(await screen.findByText(changed)).toBeInTheDocument()
+    })
+
+    it('mantém o aviso de conexão quando o arquivo continua legível', async () => {
+      vi.spyOn(api, 'fileSheets').mockRejectedValue(
+        new ApiError({ status: 0, code: 'network' }),
+      )
+      const input = await pick()
+      await userEvent.upload(
+        input,
+        onDisk('vendas.xlsx', () => Promise.resolve(new ArrayBuffer(1))),
+      )
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Não foi possível conectar ao servidor.',
+      )
+    })
+
     it('cancela a leitura anterior ao trocar o arquivo e ignora a resposta atrasada', async () => {
       const replies: ((list: SheetList) => void)[] = []
       const read = vi
