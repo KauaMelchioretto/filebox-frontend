@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api } from '../api/endpoints'
 import { errorMessage } from '../api/errors'
 import type { Invite, InviteCreated } from '../api/types'
@@ -12,26 +12,35 @@ function inviteStatus(i: Invite): string {
   return 'Ativo'
 }
 
-export function Invites() {
+interface Props {
+  /** Muda quando a lista precisa ser relida: excluir uma conta revoga os convites dela. */
+  revision: number
+}
+
+export function Invites({ revision }: Props) {
   const [items, setItems] = useState<Invite[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [created, setCreated] = useState<InviteCreated | null>(null)
   const [hours, setHours] = useState('72')
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState<string | null>(null)
+  const round = useRef(0)
 
   const load = useCallback(async () => {
+    round.current += 1
+    const current = round.current
     try {
-      setItems((await api.listInvites()).items)
+      const list = await api.listInvites()
+      if (current === round.current) setItems(list.items)
     } catch (err) {
-      setError(errorMessage(err))
+      if (current === round.current) setError(errorMessage(err))
     }
   }, [])
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load()
-  }, [load])
+  }, [load, revision])
 
   async function onCreate(e: FormEvent) {
     e.preventDefault()

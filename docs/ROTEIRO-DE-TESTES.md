@@ -115,25 +115,27 @@ Use duas janelas: uma normal (admin) e uma anônima (usuário comum). O token fi
 Crie duas contas descartáveis: `teste1` com dois documentos de **mesmo conteúdo** e um diferente, e
 `teste2` com um documento.
 
-| #    | Passo                                                                       | Esperado                                                                                                                |
-| ---- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| 9.1  | **Administração › Usuários › Gerenciar** `teste1`                           | O detalhe abre na mesma página, com foco no apelido; mostra id, criação, papel, situação, 2FA e uso                     |
-| 9.2  | Conferir a lista de documentos do detalhe                                   | Referência, tamanho, armazenado e data; os dois iguais marcados como **Conteúdo compartilhado**; nenhum nome de arquivo |
-| 9.3  | Comparar uma referência com a tela **Documentos** do `teste1`               | É o mesmo id                                                                                                            |
-| 9.4  | **Voltar aos usuários**                                                     | O foco volta ao botão **Gerenciar** da mesma linha                                                                      |
-| 9.5  | **Inativar conta** e cancelar (botão e depois Esc)                          | Nada muda; o foco volta ao botão                                                                                        |
-| 9.6  | **Inativar conta** e confirmar, com o `teste1` logado em outra janela       | Situação vira **Inativa**; a sessão do `teste1` cai na próxima ação e o login informa conta inativa                     |
-| 9.7  | **Ativar conta**                                                            | O `teste1` entra de novo com a mesma senha e encontra os documentos                                                     |
-| 9.8  | Esperar mais de 5 minutos após o login e excluir um dos documentos iguais   | O resumo mostra conta e referência; o site pede a senha (e o código, se o admin usa 2FA) e então exclui uma vez         |
-| 9.9  | Repetir o 9.8 e cancelar no pedido de senha                                 | Nada é excluído                                                                                                         |
-| 9.10 | Baixar, como `teste1`, a cópia que ficou                                    | Conteúdo intacto                                                                                                        |
-| 9.11 | **Excluir conta** do `teste1` com o apelido errado ou com maiúscula trocada | O botão continua bloqueado                                                                                              |
-| 9.12 | Digitar o apelido certo e confirmar com clique duplo                        | Uma única requisição no DevTools; aparece **Exclusão em andamento** com os arquivos restantes                           |
-| 9.13 | Durante a exclusão, deixar o navegador offline por alguns segundos e voltar | Aviso de que não conseguiu atualizar; o acompanhamento continua sozinho                                                 |
-| 9.14 | Aguardar o fim                                                              | Só então aparece “Conta “teste1” excluída definitivamente.” e a linha some                                              |
-| 9.15 | Abrir o detalhe da própria conta e o do admin definido no ambiente          | Inativar e excluir indisponíveis, com o motivo escrito                                                                  |
-| 9.16 | Conferir os documentos do `teste2`                                          | Continuam baixando normalmente                                                                                          |
-| 9.17 | Apontar o site para um backend anterior                                     | A lista mostra só as cotas, sem Situação, 2FA ou **Gerenciar**                                                          |
+| #    | Passo                                                                                  | Esperado                                                                                                                |
+| ---- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| 9.1  | **Administração › Usuários › Gerenciar** `teste1`                                      | O detalhe abre na mesma página, com foco no apelido; mostra id, criação, papel, situação, 2FA e uso                     |
+| 9.2  | Conferir a lista de documentos do detalhe                                              | Referência, tamanho, armazenado e data; os dois iguais marcados como **Conteúdo compartilhado**; nenhum nome de arquivo |
+| 9.3  | Comparar uma referência com a tela **Documentos** do `teste1`                          | É o mesmo id                                                                                                            |
+| 9.4  | **Voltar aos usuários**                                                                | O foco volta ao botão **Gerenciar** da mesma linha                                                                      |
+| 9.5  | **Inativar conta** e cancelar (botão e depois Esc)                                     | Nada muda; o foco volta ao botão                                                                                        |
+| 9.6  | **Inativar conta** e confirmar, com o `teste1` logado em outra janela                  | Situação vira **Inativa**; a sessão do `teste1` cai na próxima ação e o login informa conta inativa                     |
+| 9.7  | **Ativar conta**                                                                       | O `teste1` entra de novo com a mesma senha e encontra os documentos                                                     |
+| 9.8  | Esperar mais de 5 minutos após o login e excluir um dos documentos iguais              | O resumo mostra conta e referência; o site pede a senha (e o código, se o admin usa 2FA) e então exclui uma vez         |
+| 9.9  | Repetir o 9.8 e cancelar no pedido de senha                                            | Nada é excluído                                                                                                         |
+| 9.10 | Baixar, como `teste1`, a cópia que ficou                                               | Conteúdo intacto                                                                                                        |
+| 9.11 | **Excluir conta** do `teste1` com o apelido errado ou com maiúscula trocada            | O botão continua bloqueado                                                                                              |
+| 9.12 | Digitar o apelido certo e confirmar com clique duplo                                   | Uma única requisição no DevTools; aparece **Exclusão em andamento** com os arquivos restantes                           |
+| 9.13 | Durante a exclusão, deixar o navegador offline por alguns segundos e voltar            | Aviso de que não conseguiu atualizar; o acompanhamento continua sozinho                                                 |
+| 9.14 | Aguardar o fim                                                                         | Só então aparece “Conta “teste1” excluída definitivamente.” e a linha some                                              |
+| 9.15 | Abrir o detalhe da própria conta e o do admin definido no ambiente                     | Inativar e excluir indisponíveis, com o motivo escrito                                                                  |
+| 9.16 | Conferir os documentos do `teste2`                                                     | Continuam baixando normalmente                                                                                          |
+| 9.17 | Apontar o site para um backend anterior                                                | A lista mostra só as cotas, sem Situação, 2FA ou **Gerenciar**                                                          |
+| 9.18 | Excluir uma conta com vários arquivos e clicar em **Voltar aos usuários** antes do fim | A linha fica **Em exclusão** e some sozinha ao terminar, com o aviso de conclusão                                       |
+| 9.19 | Com um segundo admin que tenha um convite ativo, excluir a conta dele                  | Em **Convites**, o convite passa a **Revogado** sem recarregar a página                                                 |
 
 ## 10. XLSX → CSV
 
@@ -141,16 +143,18 @@ Monte planilhas de teste: `uma-aba.xlsx`; `varias-abas.xlsx` (três visíveis e 
 acentos, vírgulas, aspas, zeros à esquerda como texto e números negativos); `so-ocultas.xlsx`, se
 conseguir gerar uma; `com-senha.xlsx`; `formula-sem-valor.xlsx` (gerada por script, sem recalcular).
 
-| #    | Passo                                                                 | Esperado                                                                                        |
-| ---- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| 10.1 | **Documentos**: enviar `uma-aba.xlsx` e clicar em **Converter**       | Aviso de que o CSV leva uma aba e perde a formatação; sem escolha de aba                        |
-| 10.2 | **Converter para CSV** e aguardar                                     | Conclui com o nome final do arquivo e os avisos em português; o XLSX original continua na lista |
-| 10.3 | Enviar e converter `varias-abas.xlsx`                                 | Pede a aba antes de enfileirar e diz que uma aba oculta fica de fora                            |
-| 10.4 | Escolher a segunda aba e baixar o CSV                                 | Só as linhas da segunda aba; acentos, vírgulas, aspas, zeros e negativos corretos               |
-| 10.5 | **Converter** (avulsa): escolher `varias-abas.xlsx`                   | Lista as abas; **Converter** só libera depois da escolha                                        |
-| 10.6 | Trocar rapidamente para `uma-aba.xlsx` antes de a leitura terminar    | A leitura anterior é cancelada no DevTools; vale só o último arquivo                            |
-| 10.7 | Tentar `com-senha.xlsx`, `formula-sem-valor.xlsx` e `so-ocultas.xlsx` | Cada um explica o motivo e o que fazer                                                          |
-| 10.8 | Converter um CSV em XLSX e um DOCX em PDF                             | Continuam funcionando como antes                                                                |
+| #     | Passo                                                                                                              | Esperado                                                                                        |
+| ----- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| 10.1  | **Documentos**: enviar `uma-aba.xlsx` e clicar em **Converter**                                                    | Aviso de que o CSV leva uma aba e perde a formatação; sem escolha de aba                        |
+| 10.2  | **Converter para CSV** e aguardar                                                                                  | Conclui com o nome final do arquivo e os avisos em português; o XLSX original continua na lista |
+| 10.3  | Enviar e converter `varias-abas.xlsx`                                                                              | Pede a aba antes de enfileirar e diz que uma aba oculta fica de fora                            |
+| 10.4  | Escolher a segunda aba e baixar o CSV                                                                              | Só as linhas da segunda aba; acentos, vírgulas, aspas, zeros e negativos corretos               |
+| 10.5  | **Converter** (avulsa): escolher `varias-abas.xlsx`                                                                | Lista as abas; **Converter** só libera depois da escolha                                        |
+| 10.6  | Trocar rapidamente para `uma-aba.xlsx` antes de a leitura terminar                                                 | A leitura anterior é cancelada no DevTools; vale só o último arquivo                            |
+| 10.7  | Tentar `com-senha.xlsx`, `formula-sem-valor.xlsx` e `so-ocultas.xlsx`                                              | Cada um explica o motivo e o que fazer                                                          |
+| 10.8  | Converter um CSV em XLSX e um DOCX em PDF                                                                          | Continuam funcionando como antes                                                                |
+| 10.9  | Na avulsa, escolher `com-senha.xlsx`, remover a senha, salvar no mesmo arquivo e clicar em **Ler as abas de novo** | Avisa que o arquivo mudou no disco e pede para escolher de novo                                 |
+| 10.10 | Escolher o mesmo arquivo outra vez                                                                                 | As abas são lidas e a conversão funciona, sem recarregar a página                               |
 
 ## 11. Verificação em duas etapas (API local ou de homologação)
 

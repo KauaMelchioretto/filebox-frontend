@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'r
 import { Link } from 'react-router'
 import type { ConvertHandle, ConvertPhase } from '../api/client'
 import { api } from '../api/endpoints'
-import { converterNotConfiguredMessage, errorMessage } from '../api/errors'
+import { ApiError, converterNotConfiguredMessage, errorMessage } from '../api/errors'
 import type { ConversionFormat, ConversionTarget, SheetList } from '../api/types'
 import { Alert } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -46,6 +46,20 @@ interface Result {
   name: string
   size: number
   warnings: string[]
+}
+
+/** Um arquivo salvo depois da escolha não pode mais ser lido e parece falha de rede. */
+async function sourceError(err: unknown, source: File): Promise<string> {
+  if (err instanceof ApiError && err.code === 'network') {
+    try {
+      await source.slice(0, 1).arrayBuffer()
+    } catch (unreadable) {
+      if (unreadable instanceof DOMException) {
+        return 'O arquivo mudou no disco. Escolha-o de novo.'
+      }
+    }
+  }
+  return conversionError(err)
 }
 
 /** Destinos possíveis para o arquivo escolhido, ou o motivo de não haver nenhum. */
@@ -144,7 +158,8 @@ export function ConvertPage() {
       setSheets(list)
       setSheet(list.sheets.length === 1 ? (list.sheets[0]?.index ?? null) : null)
     } catch (err) {
-      if (!request.signal.aborted) setSheetsError(conversionError(err))
+      const message = await sourceError(err, source)
+      if (!request.signal.aborted) setSheetsError(message)
     }
   }
 
@@ -189,7 +204,7 @@ export function ConvertPage() {
       if (err instanceof DOMException && err.name === 'AbortError') {
         setError('Conversão cancelada.')
       } else {
-        setError(conversionError(err))
+        setError(await sourceError(err, file))
       }
     } finally {
       handle.current = null
@@ -271,6 +286,10 @@ export function ConvertPage() {
                 id="convert-file"
                 type="file"
                 accept={CONVERTIBLE_ACCEPT}
+                // Sem isto o navegador ignora a escolha do mesmo arquivo salvo de novo.
+                onClick={(e) => {
+                  e.currentTarget.value = ''
+                }}
                 onChange={onFile}
                 disabled={busy || formats === null}
                 aria-describedby={options?.problem ? 'convert-file-err' : undefined}
